@@ -33,6 +33,24 @@ export interface AgentResult {
     data: { tool: string; result: unknown };
 }
 
+interface AgentToolStatus {
+    tool: string;
+    status: "running" | "completed" | "failed";
+}
+
+// 一次调用的开始、结束事件和服务端历史共用 call_id，step 表示它在该轮中的顺序。
+export interface AgentToolStep extends AgentToolStatus {
+    call_id: string;
+    step: number;
+    purpose?: string; // 小 Y 调用前给老师的简短说明。较早的工具记录可能没有这个字段。
+    arguments?: Record<string, unknown>;
+}
+
+export interface AgentRunToolStep {
+    run_id: string;
+    data: AgentToolStep;
+}
+
 export interface AgentConversation {
     id: string;
     class_id: number;
@@ -41,6 +59,7 @@ export interface AgentConversation {
     runs: AgentRun[];
     actions: AgentAction[];
     results: AgentResult[];
+    tool_steps?: AgentRunToolStep[];
 }
 
 export interface AgentConversationSummary {
@@ -56,7 +75,7 @@ export interface AgentConversationList {
 
 interface AgentEventPayloads {
     "message.delta": { text: string };
-    "tool.status": { tool: string; status: "running" | "completed" | "failed" };
+    "tool.status": AgentToolStep | AgentToolStatus;
     "data.result": AgentResult["data"];
     "action.proposed": AgentAction;
     "run.started": { status: "running" };

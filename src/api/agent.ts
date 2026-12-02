@@ -41,7 +41,12 @@ function validPayload(type: string, data: unknown, runId: string): boolean {
     switch (type) {
         case "message.delta": return typeof data.text === "string";
         case "tool.status": return typeof data.tool === "string" && typeof data.status === "string"
-            && ["running", "completed", "failed"].includes(data.status);
+            && ["running", "completed", "failed"].includes(data.status)
+            && (data.purpose === undefined || typeof data.purpose === "string")
+            && ((data.call_id === undefined && data.step === undefined)
+                || (typeof data.call_id === "string" && data.call_id.length > 0
+                    && typeof data.step === "number" && Number.isSafeInteger(data.step) && data.step > 0
+                    && (data.arguments === undefined || isRecord(data.arguments))));
         case "data.result": return typeof data.tool === "string" && "result" in data;
         case "action.proposed": return isAction(data) && data.run_id === runId;
         case "run.started": return data.status === "running";

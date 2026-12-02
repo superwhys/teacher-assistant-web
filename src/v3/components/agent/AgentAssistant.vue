@@ -84,38 +84,18 @@
                         <div v-if="message.role === 'assistant'" class="agent-message__sender">
                             <XiaoYAvatar :size="24" /><span>小 Y</span>
                         </div>
+                        <ul v-if="message.toolCalls.length" class="agent-tool-calls" aria-label="工具调用">
+                            <li v-for="call in message.toolCalls" :key="call.id">
+                                <p v-if="call.purpose" class="agent-tool-purpose">{{ call.purpose }}</p>
+                                <code>{{ call.text }}</code>
+                            </li>
+                        </ul>
                         <AgentMarkdown v-if="message.role === 'assistant' && message.text && !message.actions.length"
                             :content="message.text" />
                         <p v-else-if="message.role === 'user' && message.text" class="agent-message__text">{{ message.text }}</p>
-                        <details v-if="message.cards.length || (message.actions.length && message.text)" class="agent-query-details"
-                            :open="message.complete && !message.text && !message.actions.length">
-                            <summary>
-                                <ArrowRight aria-hidden="true" />
-                                <span>{{ message.actions.length ? '操作说明' : '查询详情' }}</span>
-                                <span v-if="message.cards.length" class="agent-query-details__count">{{ message.cards.length }} 项查询</span>
-                            </summary>
-                            <AgentMarkdown v-if="message.actions.length && message.text" class="agent-action-explanation"
-                                :content="message.text" />
-                            <div v-for="(card, cardIndex) in message.cards" :key="`${message.runId}-${cardIndex}`" class="agent-data-card">
-                                <h4 v-if="card.title">{{ card.title }}</h4>
-                                <div v-if="card.stats?.length" class="agent-stats">
-                                    <div v-for="stat in card.stats" :key="stat.label" class="agent-stat">
-                                        <span>{{ stat.label }}</span>
-                                        <strong>{{ stat.value }}</strong>
-                                        <small v-if="stat.detail">{{ stat.detail }}</small>
-                                    </div>
-                                </div>
-                                <div v-if="card.rows?.length" class="agent-data-list">
-                                    <div v-for="row in card.rows" :key="row.id" class="agent-data-row">
-                                        <span class="agent-data-row__avatar">{{ row.name.slice(-2) }}</span>
-                                        <span class="agent-data-row__name">
-                                            <strong>{{ row.name }}</strong><small>{{ row.detail }}</small>
-                                        </span>
-                                        <span class="agent-data-row__value">{{ row.value }}</span>
-                                    </div>
-                                </div>
-                                <p v-if="card.note" class="agent-data-card__note">{{ card.note }}</p>
-                            </div>
+                        <details v-if="message.actions.length && message.text" class="agent-query-details">
+                            <summary><ArrowRight aria-hidden="true" /><span>操作说明</span></summary>
+                            <AgentMarkdown class="agent-action-explanation" :content="message.text" />
                         </details>
 
                         <div v-for="action in message.actions" :key="action.id" class="agent-action"
@@ -350,7 +330,7 @@ function resizeComposer() {
 
 function assistantContent(items: AgentChatMessage[]): string {
     return JSON.stringify(items.filter(message => message.role === "assistant")
-        .map(message => [message.id, message.text, message.cards, message.actions, message.error]));
+        .map(message => [message.id, message.text, message.toolCalls, message.actions, message.error]));
 }
 
 async function sendMessage(prompt = draft.value) {
@@ -730,26 +710,26 @@ onBeforeUnmount(() => window.clearInterval(expiryTimer));
     outline-offset: 4px;
     border-radius: 4px;
 }
-.agent-query-details__count {
-    color: var(--ta-text-tertiary);
-}
 .agent-action-explanation {
     margin-top: 12px;
 }
-.agent-data-card {
-    margin-top: 14px;
-}
-.agent-data-card h4 {
+.agent-tool-calls {
+    padding: 0;
     margin: 0 0 8px;
+    list-style: none;
     color: var(--ta-text-secondary);
-    font-size: 12px;
-    font-weight: 600;
 }
-.agent-data-card__note {
-    margin: 8px 0 0;
-    color: var(--ta-text-tertiary);
-    font-size: 11px;
-    line-height: 1.7;
+.agent-tool-purpose {
+    margin: 4px 0 1px;
+    font-size: 12px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.agent-tool-calls code {
+    display: block;
+    font: 11px/1.7 ui-monospace, monospace;
+    overflow-x: auto;
+    white-space: nowrap;
 }
 .agent-action__students {
     margin: 12px 0;
@@ -908,39 +888,6 @@ onBeforeUnmount(() => window.clearInterval(expiryTimer));
 }
 
 
-.agent-stats {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-    margin-top: 14px;
-}
-.agent-stat {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 12px 10px;
-    border: 1px solid var(--ta-line);
-    border-radius: 12px;
-    background: var(--ta-surface-muted);
-}
-.agent-stat > span {
-    font-size: 11px;
-    color: var(--ta-text-secondary);
-}
-.agent-stat strong {
-    font-size: 23px;
-    line-height: 1.4;
-    font-variant-numeric: tabular-nums;
-    color: var(--ta-text);
-    font-weight: 650;
-    letter-spacing: -0.04em;
-}
-.agent-stat small {
-    font-size: 10px;
-    line-height: 1.5;
-    color: var(--ta-text-tertiary);
-    overflow-wrap: anywhere;
-}
 .agent-data-list {
     margin-top: 14px;
     padding: 4px 12px;
@@ -955,17 +902,6 @@ onBeforeUnmount(() => window.clearInterval(expiryTimer));
 }
 .agent-data-row + .agent-data-row {
     border-top: 1px solid var(--ta-line);
-}
-.agent-data-row__avatar {
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-    width: 30px;
-    height: 30px;
-    border-radius: 10px;
-    background: var(--ta-blue-soft);
-    color: #4385be;
-    font-size: 10px;
 }
 .agent-data-row__name {
     flex: 1;
@@ -1369,12 +1305,6 @@ onBeforeUnmount(() => window.clearInterval(expiryTimer));
     }
     .agent-composer textarea {
         font-size: 16px;
-    }
-    .agent-stat {
-        padding: 10px 8px;
-    }
-    .agent-stat strong {
-        font-size: 21px;
     }
 }
 @media (prefers-reduced-motion: reduce) {

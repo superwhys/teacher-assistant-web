@@ -1,11 +1,4 @@
-import type { AgentAction, AgentConversation, AgentResult, AgentRun } from "@/types/agent";
-
-export interface AgentCard {
-    title?: string;
-    stats?: { label: string; value: string; detail?: string }[];
-    rows?: { id: string | number; name: string; detail: string; value: string }[];
-    note?: string;
-}
+import type { AgentAction, AgentConversation, AgentRun, AgentToolStep } from "@/types/agent";
 
 export interface AgentChatMessage {
     id: string;
@@ -13,155 +6,24 @@ export interface AgentChatMessage {
     role: "user" | "assistant";
     text: string;
     complete: boolean;
-    cards: AgentCard[];
+    toolCalls: { id: string; text: string; purpose?: string }[];
     actions: AgentAction[];
     error?: string;
     durationMs?: number;
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function numeric(value: unknown): value is number {
-    return typeof value === "number" && Number.isFinite(value);
-}
-
-function records(value: unknown): Record<string, unknown>[] {
-    return Array.isArray(value) ? value.filter(record) : [];
-}
-
-function signed(value: number): string {
-    return value > 0 ? `+${value}` : String(value);
-}
-
-const dayFormatter = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "short" });
-const timeFormatter = new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "short",
-});
-
-function dateText(value: unknown, time = false): string {
-    if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return "";
-    return (time ? timeFormatter : dayFormatter).format(new Date(value));
-}
-
-function period(data: Record<string, unknown>): string {
-    const from = dateText(data.from);
-    const to = dateText(data.to);
-    return from && to ? `${from} 至 ${to}` : "";
-}
-
-function unavailable(title = "查询结果"): AgentCard {
-    return { title, note: "暂无可展示的查询结果。" };
-}
-
-export function toDataCard(data: AgentResult["data"]): AgentCard {
-    const value = data.result;
-    if (data.tool === "query_points_summary" && record(value)) {
-        const metrics = [
-            ["获得积分", value.awarded],
-            ["扣除积分", value.deducted],
-            ["净变化", value.net_change],
-            ["积分记录", value.records],
-            ["参与学生", value.participating_students],
-        ] as const;
-        const stats = metrics.flatMap(([label, amount]) => numeric(amount)
-            ? [{ label, value: label === "净变化" ? signed(amount) : String(amount) }]
-            : []);
-        return stats.length ? {
-            title: "班级积分汇总",
-            stats,
-            note: [period(value), "统计包含加分、扣分和兑换等积分流水。"].filter(Boolean).join(" · "),
-        } : unavailable("班级积分汇总");
+// 每次实际调用占一行，只展示名称与简短参数。换行和长参数会压缩，避免盖住老师要看的回答。
+function toolCallText(step: AgentToolStep, run?: AgentRun): string {
+    const parts = [step.tool];
+    for (const [key, value] of Object.entries(step.arguments ?? {})) {
+        const text = (typeof value === "string" ? value : JSON.stringify(value)).replace(/\s+/g, " ");
+        parts.push(`${key}:${text.length > 48 ? text.slice(0, 47) + "…" : text}`);
     }
-
-    if (data.tool === "list_students" && record(value) && Array.isArray(value.students)) {
-        const rows = records(value.students).flatMap((student) => {
-            if (!numeric(student.id) || typeof student.name !== "string") return [];
-            const details: string[] = [];
-            if (numeric(student.group_id)) {
-                details.push(student.group_id === 0 ? "未分组" : `小组 ID ${student.group_id}`);
-            }
-            if (numeric(student.total_points)) details.push(`总积分 ${student.total_points}`);
-            return [{
-                id: student.id,
-                name: student.name,
-                detail: details.join(" · "),
-                value: numeric(student.available_points) ? `可用 ${student.available_points} 分` : "",
-            }];
-        });
-        const notes: string[] = [];
-        if (value.truncated === true && numeric(value.matched_count)) {
-            notes.push(`展示前 ${rows.length} 名，共匹配 ${value.matched_count} 名，请按姓名或小组缩小范围。`);
-        }
-        if (value.wallet_is_current_semester === false) notes.push("该历史学期不展示当前钱包余额。");
-        if (!rows.length) notes.push("没有可展示的学生资料。");
-        return {
-            title: "学生资料",
-            rows,
-            stats: numeric(value.matched_count) ? [{ label: "匹配学生", value: String(value.matched_count) }] : [],
-            note: notes.join(" ") || undefined,
-        };
-    }
-
-    if (data.tool === "query_points_records" && record(value) && Array.isArray(value.records)) {
-        const sourceNames: Record<number, string> = { 1: "奖品兑换", 2: "积分规则", 3: "积分导入" };
-        const rows = records(value.records).flatMap((item) => {
-            if (!numeric(item.id) || !numeric(item.amount)) return [];
-            const details: string[] = [];
-            if (numeric(item.student_id)) details.push(`学生 ID ${item.student_id}`);
-            if (numeric(item.source)) details.push(sourceNames[item.source] ?? `来源 ${item.source}`);
-            const created = dateText(item.created_at, true);
-            if (created) details.push(created);
-            return [{
-                id: item.id,
-                name: typeof item.description === "string" ? item.description : "积分记录",
-                detail: details.join(" · "),
-                value: `${signed(item.amount)} 分`,
-            }];
-        });
-        return {
-            title: "积分记录",
-            rows,
-            note: [
-                period(value),
-                numeric(value.total) ? `共 ${value.total} 条，当前展示 ${rows.length} 条。` : "",
-                !rows.length ? "没有可展示的积分记录。" : "",
-            ].filter(Boolean).join(" · "),
-        };
-    }
-
-    if (Array.isArray(value)) {
-        const titles: Record<string, string> = {
-            list_student_groups: "学生分组", list_points_rules: "积分规则", list_prizes: "可兑换奖品",
-        };
-        const title = titles[data.tool];
-        if (!title) return unavailable();
-        const rows = records(value).flatMap((item) => {
-            if (!numeric(item.id) || typeof item.name !== "string") return [];
-            if (data.tool === "list_student_groups") {
-                return [{ id: item.id, name: item.name, detail: "学生分组", value: `ID ${item.id}` }];
-            }
-            if (data.tool === "list_points_rules" && numeric(item.points)) {
-                const sign = item.type === 1 ? "+" : item.type === 2 ? "-" : "";
-                return [{
-                    id: item.id, name: item.name,
-                    detail: typeof item.group === "string" ? item.group : "",
-                    value: `${sign}${item.points} 分`,
-                }];
-            }
-            if (data.tool === "list_prizes" && numeric(item.points)) {
-                return [{
-                    id: item.id, name: item.name,
-                    detail: numeric(item.stock) ? `库存 ${item.stock} 件` : "",
-                    value: `${item.points} 分`,
-                }];
-            }
-            return [];
-        });
-        return { title, rows, note: rows.length ? undefined : "暂无可展示的结果。" };
-    }
-    return unavailable();
+    if (step.status === "failed") parts.push("（失败）");
+    // 取消或异常终止的运行可能只持久化了开始事件，无法确定工具已成功。
+    else if (step.status === "running" && (run?.status === "cancelled" || run?.status === "failed")) parts.push("（已中断）");
+    else if (step.status === "running" && run?.status === "completed") parts.push("（未记录完成状态）");
+    return parts.join(" ");
 }
 
 function complete(run: AgentRun | undefined): boolean {
@@ -192,12 +54,13 @@ export function toChatMessages(conversation: AgentConversation | null): AgentCha
     for (const message of conversation.messages) {
         group(message.run_id, message.created_at).messages.push({
             id: message.id, runId: message.run_id, role: message.role, text: message.content,
-            complete: message.role === "user" || complete(runs.get(message.run_id)), cards: [], actions: [],
+            complete: message.role === "user" || complete(runs.get(message.run_id)), toolCalls: [], actions: [],
         });
     }
     for (const run of conversation.runs) group(run.id, run.created_at);
     for (const result of conversation.results) group(result.run_id);
     for (const action of conversation.actions) group(action.run_id);
+    for (const step of conversation.tool_steps ?? []) group(step.run_id);
 
     const ordered = [...groups.values()].sort((left, right) => {
         const difference = Date.parse(left.createdAt) - Date.parse(right.createdAt);
@@ -205,24 +68,29 @@ export function toChatMessages(conversation: AgentConversation | null): AgentCha
     });
     for (const entry of ordered) {
         const run = runs.get(entry.runId);
-        const cards = conversation.results.filter((result) => result.run_id === entry.runId)
-            .map((result) => toDataCard(result.data));
+        const steps = (conversation.tool_steps ?? []).filter(item => item.run_id === entry.runId)
+            .sort((left, right) => left.data.step - right.data.step);
+        // 旧版会话只在结果卡片里留有工具名，无法恢复当时的参数。
+        const toolCalls = steps.length
+            ? steps.map(({ data }) => ({ id: data.call_id, text: toolCallText(data, run), purpose: data.purpose }))
+            : conversation.results.filter(item => item.run_id === entry.runId)
+                .map(({ data }, index) => ({ id: `legacy:${index}`, text: data.tool }));
         const actions = conversation.actions.filter((action) => action.run_id === entry.runId);
         let assistant: AgentChatMessage | undefined;
         for (const message of entry.messages) {
             if (message.role === "assistant") assistant = message;
         }
         if (!assistant) {
-            if (!cards.length && !actions.length && run?.status !== "failed") continue;
+            if (!toolCalls.length && !actions.length && run?.status !== "failed") continue;
             assistant = {
                 id: `result:${entry.runId}`, runId: entry.runId, role: "assistant", text: "",
-                complete: complete(run), cards: [], actions: [],
+                complete: complete(run), toolCalls: [], actions: [],
             };
             entry.messages.push(assistant);
         }
-        assistant.cards = cards;
+        assistant.toolCalls = toolCalls;
         assistant.actions = actions;
-        if (run?.status === "completed" && numeric(run.duration_ms) && run.duration_ms >= 0) {
+        if (run?.status === "completed" && typeof run.duration_ms === "number" && Number.isFinite(run.duration_ms) && run.duration_ms >= 0) {
             assistant.durationMs = run.duration_ms;
         }
         if (run?.status === "failed") assistant.error = run.error || "本次回复未完成，请重试。";

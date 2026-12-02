@@ -483,22 +483,25 @@ describe("AgentAssistant result display", () => {
         }));
     }
 
-    it("renders assistant Markdown and keeps the duplicate source data collapsed", async () => {
+    it("renders assistant Markdown and only the old tool name above it", async () => {
         setReply("## 本周积分\n\n**加分合计**：+10 分\n\n| 学生 | 积分 |\n| --- | --- |\n| 张三 | +5 |");
         const html = await renderAssistant();
         expect(html).toContain("<h2>本周积分</h2>");
         expect(html).toContain("<strong>加分合计</strong>");
         expect(html).toContain("<table>");
-        expect(html).toContain("查询详情");
-        expect(html.match(/<details\b[^>]*>/)?.[0]).not.toMatch(/\bopen(?:[\s=>])/);
+        expect(html).toContain("query_points_summary");
+        expect(html.indexOf("query_points_summary")).toBeLessThan(html.indexOf("<h2>本周积分</h2>"));
+        expect(html).not.toContain("获得积分");
+        expect(html).not.toContain("participating_students");
+        expect(html).not.toContain("agent-tool-purpose");
     });
 
-    it("shows the completed reply duration beneath the collapsed query details", async () => {
+    it("shows the completed reply duration below the tool calls", async () => {
         setReply("查询完成。", undefined, { duration_ms: 12340 });
         const html = await renderAssistant();
         expect(html).toContain("耗时 12.3 秒");
         expect(html.match(/耗时 /g)).toHaveLength(1);
-        expect(html.indexOf("耗时 12.3 秒")).toBeGreaterThan(html.indexOf("</details>"));
+        expect(html.indexOf("耗时 12.3 秒")).toBeGreaterThan(html.indexOf("query_points_summary"));
     });
 
     it.each(["query", "action"])("shows duration for a completed %s card without reply text", async (kind) => {
@@ -528,10 +531,25 @@ describe("AgentAssistant result display", () => {
         expect(mocks.decide).not.toHaveBeenCalled();
     });
 
-    it("shows query data by default when no assistant answer was produced", async () => {
-        setReply("");
+    it.each(["running", "completed"] as const)("shows a %s run’s calls in order with compact arguments and no results", async (status) => {
+        setReply("", undefined, { status });
+        chatState.conversation.value!.results = [];
+        chatState.conversation.value!.tool_steps = [
+            { run_id: "run", data: { call_id: "two", step: 2, tool: "api_get_student_list", status,
+                purpose: "核对<李明>的学生记录。",
+                arguments: { class_id: 1, name: "<b>李明</b>" } } },
+            { run_id: "run", data: { call_id: "one", step: 1, tool: "search_api", status: "completed",
+                purpose: "先查找获取名单的工具。",
+                arguments: { query: "学生名单" } } },
+        ];
         const html = await renderAssistant();
-        expect(html.match(/<details\b[^>]*>/)?.[0]).toMatch(/\bopen(?:[\s=>])/);
-        expect(html).toContain("班级积分汇总");
+        expect(html).toContain("search_api query:学生名单");
+        expect(html).toContain("api_get_student_list class_id:1 name:&lt;b&gt;李明&lt;/b&gt;");
+        const ordered = ["先查找获取名单的工具。", "search_api query:学生名单", "核对&lt;李明&gt;的学生记录。", "api_get_student_list class_id:1"];
+        const positions = ordered.map(text => html.indexOf(text));
+        expect(positions.every(position => position >= 0)).toBe(true);
+        expect(positions).toEqual([...positions].sort((a, b) => a - b));
+        expect(html).not.toContain("查询详情");
+        expect(html).not.toContain("<details");
     });
 });

@@ -66,6 +66,23 @@ describe("Agent transport", () => {
             .rejects.toThrow("历史对话数据无效");
     });
 
+    it("accepts tool steps with IDs and order as well as legacy progress events", async () => {
+        const legacy = { tool: "list_students", status: "running" };
+        const step = { tool: "api_get_student_list", status: "completed", call_id: "call", step: 1,
+            purpose: "核对本班学生名单。", arguments: { class_id: 1 } };
+        mocks.fetch.mockResolvedValueOnce(eventResponse(frame(1, "tool.status", legacy) + frame(2, "tool.status", step)));
+        const onEvent = vi.fn();
+        await agentApi.subscribe("run", 0, { signal: new AbortController().signal, onEvent });
+        expect(onEvent.mock.calls.map(([event]) => event.data)).toEqual([legacy, step]);
+    });
+
+    it.each([{ step: 1 }, { call_id: "", step: 1 }, { call_id: "call", step: 0 },
+        { call_id: "call", step: 2, arguments: [] }, { call_id: "call", step: 1, purpose: {} }])("rejects malformed tool step metadata %#", async (fields) => {
+        mocks.fetch.mockResolvedValueOnce(eventResponse(frame(1, "tool.status", { tool: "search_api", status: "running", ...fields })));
+        await expect(agentApi.subscribe("run", 0, { signal: new AbortController().signal, onEvent: vi.fn() }))
+            .rejects.toThrow("事件数据无效");
+    });
+
     it("passes completed durations from events and restored snapshots", async () => {
         const run = { id: "run", status: "completed", last_event_id: 2,
             created_at: "2026-11-03T08:00:00Z", duration_ms: 12340 };

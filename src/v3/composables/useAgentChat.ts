@@ -1,7 +1,7 @@
 import { computed, nextTick, onScopeDispose, ref, watch } from "vue";
 import { agentApi } from "@/api/agent";
 import { isApiRequestError } from "@/types/api";
-import type { AgentAction, AgentConversation, AgentConversationSummary, AgentResult, AgentRun, AgentStreamEvent } from "@/types/agent";
+import type { AgentAction, AgentConversation, AgentConversationSummary, AgentResult, AgentRun, AgentRunToolStep, AgentStreamEvent } from "@/types/agent";
 
 interface AgentScope {
     userId?: string;
@@ -28,6 +28,14 @@ function resultSignature(data: AgentResult["data"]) {
         return value;
     }
     return JSON.stringify(ordered(data));
+}
+
+// 服务端快照与 SSE 可能交错，同一调用只保留一项，迟到的开始事件不能盖掉终态。
+function mergeToolStep(conversation: AgentConversation, step: AgentRunToolStep) {
+    const steps = conversation.tool_steps ??= [];
+    const existing = steps.find(item => item.run_id === step.run_id && item.data.call_id === step.data.call_id);
+    if (!existing) steps.push(step);
+    else if (existing.data.status === "running") Object.assign(existing.data, step.data);
 }
 
 /** 管理当前老师、班级及学期下的服务端会话和事件订阅。 */
@@ -136,6 +144,7 @@ export function useAgentChat(scope: () => AgentScope, onActionSucceeded: (action
         const previous = conversation.value;
         const sameConversation = previous?.id === snapshot.id;
         if (sameConversation) {
+            for (const step of previous.tool_steps ?? []) mergeToolStep(snapshot, step);
             for (const action of previous.actions) {
                 const index = snapshot.actions.findIndex((item) => item.id === action.id);
                 if (index < 0) snapshot.actions.push(action);
@@ -234,6 +243,8 @@ export function useAgentChat(scope: () => AgentScope, onActionSucceeded: (action
                 mergeAction(event.data);
                 break;
             case "tool.status":
+                // 旧服务端事件只有工具名和状态，仍用于当前进度提示。
+                if ("call_id" in event.data) mergeToolStep(conversation.value, { run_id: runId, data: event.data });
                 currentStep.value = event.data.status === "running" ? "正在查询或准备操作" : "正在整理回复";
                 break;
             case "run.started":

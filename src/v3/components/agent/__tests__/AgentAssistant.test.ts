@@ -493,7 +493,7 @@ describe("AgentAssistant result display", () => {
         expect(html.indexOf("query_points_summary")).toBeLessThan(html.indexOf("<h2>本周积分</h2>"));
         expect(html).not.toContain("获得积分");
         expect(html).not.toContain("participating_students");
-        expect(html).not.toContain("agent-tool-purpose");
+        expect(html.match(/<ol\b[^>]*>(.*?)<\/ol>/s)?.[1]).not.toContain("<p");
     });
 
     it("shows the completed reply duration below the tool calls", async () => {
@@ -550,6 +550,10 @@ describe("AgentAssistant result display", () => {
         expect(positions.every(position => position >= 0)).toBe(true);
         expect(positions).toEqual([...positions].sort((a, b) => a - b));
         expect(html).not.toContain("查询详情");
-        expect(html).not.toContain("<details");
+        const disclosure = html.match(/<details\b[^>]*class="agent-tool-steps"[^>]*>/)?.[0];
+        expect(disclosure).toBeDefined();
+        expect(/\bopen(?:[\s=>])/.test(disclosure ?? "")).toBe(status === "running");
+        expect(html).toContain("调用过程");
+        expect(html).toContain("2 步");
     });
 });

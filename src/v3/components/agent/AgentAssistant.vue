@@ -79,17 +79,13 @@
                 <div v-else class="agent-messages" role="log" aria-label="与小 Y 的对话"
                     aria-live="polite" :aria-busy="responding">
                     <div class="agent-timeline-label">当前班级 · {{ semesterName }}</div>
-                    <article v-for="message in messages" :key="message.id" class="agent-message"
+                    <!-- 工具先于正文出现，用运行 ID 保留老师在流式回复期间手动选择的展开状态。 -->
+                    <article v-for="message in messages" :key="message.toolCalls.length ? 'tools:' + message.runId : message.id" class="agent-message"
                         :class="`agent-message--${message.role}`" :aria-label="message.role === 'user' ? '你' : '小 Y'">
                         <div v-if="message.role === 'assistant'" class="agent-message__sender">
                             <XiaoYAvatar :size="24" /><span>小 Y</span>
                         </div>
-                        <ul v-if="message.toolCalls.length" class="agent-tool-calls" aria-label="工具调用">
-                            <li v-for="call in message.toolCalls" :key="call.id">
-                                <p v-if="call.purpose" class="agent-tool-purpose">{{ call.purpose }}</p>
-                                <code>{{ call.text }}</code>
-                            </li>
-                        </ul>
+                        <AgentToolSteps v-if="message.toolCalls.length" :calls="message.toolCalls" :complete="message.complete" />
                         <AgentMarkdown v-if="message.role === 'assistant' && message.text && !message.actions.length"
                             :content="message.text" />
                         <p v-else-if="message.role === 'user' && message.text" class="agent-message__text">{{ message.text }}</p>
@@ -213,6 +209,7 @@ import type { AgentAction } from "@/types/agent";
 import { notifyAgentActionSucceeded } from "@/utils/agentEvents";
 import { useAgentChat } from "@/v3/composables/useAgentChat";
 import AgentMarkdown from "./AgentMarkdown.vue";
+import AgentToolSteps from "./AgentToolSteps.vue";
 import AgentConversationHistory from "./AgentConversationHistory.vue";
 import XiaoYAvatar from "./XiaoYAvatar.vue";
 import { formatDuration, toChatMessages, type AgentChatMessage } from "./agentPresentation";
@@ -712,24 +709,6 @@ onBeforeUnmount(() => window.clearInterval(expiryTimer));
 }
 .agent-action-explanation {
     margin-top: 12px;
-}
-.agent-tool-calls {
-    padding: 0;
-    margin: 0 0 8px;
-    list-style: none;
-    color: var(--ta-text-secondary);
-}
-.agent-tool-purpose {
-    margin: 4px 0 1px;
-    font-size: 12px;
-    line-height: 1.6;
-    overflow-wrap: anywhere;
-}
-.agent-tool-calls code {
-    display: block;
-    font: 11px/1.7 ui-monospace, monospace;
-    overflow-x: auto;
-    white-space: nowrap;
 }
 .agent-action__students {
     margin: 12px 0;

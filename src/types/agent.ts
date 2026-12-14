@@ -42,6 +42,11 @@ interface AgentToolStatus {
 export interface AgentToolStep extends AgentToolStatus {
     call_id: string;
     step: number;
+    stage_id?: number;
+    stage_title?: string;
+    tool_title?: string;
+    duration_ms?: number;
+    stage_duration_ms?: number; // 从阶段开始到本次调用结束的累计耗时。
     purpose?: string; // 小慢调用前给老师的简短说明。较早的工具记录可能没有这个字段。
     arguments?: Record<string, unknown>;
 }

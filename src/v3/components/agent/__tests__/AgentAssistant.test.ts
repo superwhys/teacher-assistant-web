@@ -4,6 +4,7 @@ import { renderToString } from "vue/server-renderer";
 import type { AgentAction, AgentConversation, AgentRun } from "@/types/agent";
 import type { AgentChatMessage } from "../agentPresentation";
 import AgentAssistant from "../AgentAssistant.vue";
+import AgentToolSteps from "../AgentToolSteps.vue";
 import AgentConversationHistory from "../AgentConversationHistory.vue";
 
 const mocks = vi.hoisted(() => ({
@@ -510,7 +511,7 @@ describe("AgentAssistant result display", () => {
         }));
     }
 
-    it("renders assistant Markdown and only the old tool name above it", async () => {
+    it("labels old tools without inventing a purpose or exposing results", async () => {
         setReply("## 本周积分\n\n**加分合计**：+10 分\n\n| 学生 | 积分 |\n| --- | --- |\n| 张三 | +5 |");
         const html = await renderAssistant();
         expect(html).toContain("<h2>本周积分</h2>");
@@ -520,15 +521,90 @@ describe("AgentAssistant result display", () => {
         expect(html.indexOf("query_points_summary")).toBeLessThan(html.indexOf("<h2>本周积分</h2>"));
         expect(html).not.toContain("获得积分");
         expect(html).not.toContain("participating_students");
-        expect(html.match(/<ol\b[^>]*>(.*?)<\/ol>/s)?.[1]).not.toContain("<p");
+        expect(html).toContain("积分汇总");
+        expect(html).not.toContain("call-purpose");
     });
 
-    it("shows the completed reply duration below the tool calls", async () => {
+    it("shows the completed reply duration once in the timeline heading", async () => {
         setReply("查询完成。", undefined, { duration_ms: 12340 });
         const html = await renderAssistant();
         expect(html).toContain("耗时 12.3 秒");
         expect(html.match(/耗时 /g)).toHaveLength(1);
-        expect(html.indexOf("耗时 12.3 秒")).toBeGreaterThan(html.indexOf("query_points_summary"));
+        expect(html.indexOf("耗时 12.3 秒")).toBeLessThan(html.indexOf("query_points_summary"));
+    });
+
+    it("keeps duration below replies without tools", async () => {
+        setReply("你好。", undefined, { duration_ms: 2700 });
+        chatState.conversation.value!.results = [];
+        const html = await renderAssistant();
+        expect(html.indexOf("耗时 2.7 秒")).toBeGreaterThan(html.indexOf("你好。"));
+        expect(html).not.toContain("agent-tool-steps");
+    });
+
+    it("keeps an explicitly opened call visible when its parent stage would otherwise collapse", () => {
+        const calls = [{ id: "1", title: "积分明细", text: "query_points_records", filters: "", status: "completed" }];
+        app = renderer.createApp({ ...AgentToolSteps, render: () => null }, {
+            stages: [{ id: "1", title: "核对积分", calls }], complete: true,
+        });
+        app.provide(ssrContextKey, { modules: new Set() });
+        const state = (app.mount({}).$ as unknown as { setupState: {
+            manual: Map<string, boolean>; groups: { open: boolean }[]; expanded: boolean;
+        } }).setupState;
+        expect(state.expanded).toBe(false);
+        state.manual.set("call:1", true);
+        expect(state.groups[0]?.open).toBe(true);
+        expect(state.expanded).toBe(true);
+        state.manual.set("1", false);
+        expect(state.groups[0]?.open).toBe(false);
+    });
+
+    it("shows the terminal call time while the model streams its answer", async () => {
+        setReply("正在输出的正文", undefined, { status: "running" });
+        chatState.conversation.value!.tool_steps = [
+            { run_id: "run", data: { call_id: "one", step: 1, stage_id: 1, stage_title: "核对名单",
+                tool: "api_get_student_list", status: "completed", stage_duration_ms: 2600 } },
+        ];
+        const html = await renderAssistant();
+        expect(html).toContain("2.6 秒");
+        expect(html).not.toContain("正在核对名单");
+    });
+
+    it("does not claim the target was accomplished by a tool search alone", async () => {
+        setReply("没有找到对应的查询功能。");
+        chatState.conversation.value!.tool_steps = [
+            { run_id: "run", data: { call_id: "one", step: 1, stage_id: 1, stage_title: "汇总班级积分",
+                tool: "search_api", status: "completed" } },
+        ];
+        expect(await renderAssistant()).not.toContain("已汇总班级积分");
+    });
+
+    it.each(["running", "completed", "failed", "cancelled"] as const)("groups the %s timeline by task with its own disclosure and status", async (status) => {
+        setReply("本周积分", undefined, { status: status === "failed" ? "completed" : status });
+        chatState.conversation.value!.tool_steps = [
+            { run_id: "run", data: { call_id: "1", step: 1, stage_id: 1, stage_title: "汇总本周积分", tool: "search_api",
+                purpose: "查找可以统计积分的工具。", status: "completed", duration_ms: 10, stage_duration_ms: 20 } },
+            { run_id: "run", data: { call_id: "2", step: 2, stage_id: 1, stage_title: "汇总本周积分",
+                tool: "api_get_points_rule_apply_list", tool_title: "积分汇总", status: "completed",
+                purpose: "统计完整区间的加分与扣分。", duration_ms: 350, stage_duration_ms: 2350 } },
+            { run_id: "run", data: { call_id: "3", step: 3, stage_id: 2, stage_title: "核对<学生>名单", tool: "api_get_student_list",
+                purpose: "区分同名同学。", status: status === "cancelled" ? "running" : status } },
+        ];
+        const html = await renderAssistant();
+        expect(html).toContain("2 个阶段");
+        expect(html).toContain("3 次调用");
+        expect(html).toContain("2.3 秒");
+        expect(html).toContain("350 毫秒");
+        expect(html.match(/汇总本周积分/g)).toHaveLength(1);
+        expect(html).toContain("核对&lt;学生&gt;名单");
+        expect(html).not.toContain("query_points_summary");
+        const disclosures = html.match(/<details\b[^>]*>/g) ?? [];
+        expect(disclosures).toHaveLength(6);
+        const isOpen = (index: number) => /\bopen(?:[\s=>])/.test(disclosures[index]!);
+        expect(isOpen(0)).toBe(status !== "completed");
+        expect(isOpen(1)).toBe(false);
+        expect(isOpen(4)).toBe(status !== "completed");
+        if (status === "failed") expect(html).toContain("失败");
+        if (status === "cancelled") expect(html).toContain("已中断");
     });
 
     it.each(["query", "action"])("shows duration for a completed %s card without reply text", async (kind) => {
@@ -581,6 +657,6 @@ describe("AgentAssistant result display", () => {
         expect(disclosure).toBeDefined();
         expect(/\bopen(?:[\s=>])/.test(disclosure ?? "")).toBe(status === "running");
         expect(html).toContain("调用过程");
-        expect(html).toContain("2 步");
+        expect(html).toContain("2 次调用");
     });
 });

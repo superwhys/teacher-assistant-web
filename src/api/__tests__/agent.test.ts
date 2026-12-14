@@ -70,13 +70,19 @@ describe("Agent transport", () => {
         const legacy = { tool: "list_students", status: "running" };
         const step = { tool: "api_get_student_list", status: "completed", call_id: "call", step: 1,
             purpose: "核对本班学生名单。", arguments: { class_id: 1 } };
-        mocks.fetch.mockResolvedValueOnce(eventResponse(frame(1, "tool.status", legacy) + frame(2, "tool.status", step)));
+        const staged = { ...step, call_id: "next", step: 2, stage_id: 1, stage_title: "核对学生名单",
+            tool_title: "学生名单", duration_ms: 0, stage_duration_ms: 125 };
+        mocks.fetch.mockResolvedValueOnce(eventResponse(frame(1, "tool.status", legacy) + frame(2, "tool.status", step)
+            + frame(3, "tool.status", staged)));
         const onEvent = vi.fn();
         await agentApi.subscribe("run", 0, { signal: new AbortController().signal, onEvent });
-        expect(onEvent.mock.calls.map(([event]) => event.data)).toEqual([legacy, step]);
+        expect(onEvent.mock.calls.map(([event]) => event.data)).toEqual([legacy, step, staged]);
     });
 
     it.each([{ step: 1 }, { call_id: "", step: 1 }, { call_id: "call", step: 0 },
+        { call_id: "call", step: 1, stage_id: 0 }, { call_id: "call", step: 1, stage_id: 1.5 },
+        { call_id: "call", step: 1, stage_title: [] }, { call_id: "call", step: 1, tool_title: 7 },
+        { call_id: "call", step: 1, duration_ms: -1 }, { call_id: "call", step: 1, stage_duration_ms: "10" },
         { call_id: "call", step: 2, arguments: [] }, { call_id: "call", step: 1, purpose: {} }])("rejects malformed tool step metadata %#", async (fields) => {
         mocks.fetch.mockResolvedValueOnce(eventResponse(frame(1, "tool.status", { tool: "search_api", status: "running", ...fields })));
         await expect(agentApi.subscribe("run", 0, { signal: new AbortController().signal, onEvent: vi.fn() }))

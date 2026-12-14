@@ -351,22 +351,22 @@ describe("real Agent conversation orchestration", () => {
     it("reconciles tool calls by ID across live events, stale snapshots and repeated calls to the same tool", async () => {
         server.runs = [run()];
         const first = { call_id: "first", step: 1, tool: "search_api", status: "running" as const,
+            stage_id: 1, stage_title: "核对名单", tool_title: "查找工具",
             purpose: "查找读取学生名单的工具。", arguments: { query: "学生" } };
         const second = { ...first, step: 2, call_id: "second", purpose: "查找读取积分的工具。", arguments: { query: "积分" } };
         const { chat } = createChat();
         await chat.open();
         const stream = streams[0]!;
-        stream.onEvent({ type: "tool.status", run_id: "run", event_id: 1, data: first });
+        stream.onEvent({ type: "tool.status", run_id: "run", event_id: 1, data: { ...first } });
         expect(chat.conversation.value?.tool_steps?.[0]?.data.purpose).toBe(first.purpose);
-        stream.onEvent({ type: "tool.status", run_id: "run", event_id: 2, data: { ...first, status: "completed" } });
-        stream.onEvent({ type: "tool.status", run_id: "run", event_id: 3, data: second });
+        const completed = { ...first, status: "completed" as const, duration_ms: 15, stage_duration_ms: 600 };
+        stream.onEvent({ type: "tool.status", run_id: "run", event_id: 2, data: completed });
+        stream.onEvent({ type: "tool.status", run_id: "run", event_id: 3, data: { ...second } });
         server.tool_steps = [{ run_id: "run", data: first }];
         chat.close();
         await chat.open();
         const restored = chat.conversation.value?.tool_steps;
-        expect(restored?.map(({ data }) => [data.call_id, data.status, data.purpose])).toEqual([
-            ["first", "completed", first.purpose], ["second", "running", second.purpose],
-        ]);
+        expect(restored?.map(({ data }) => data)).toEqual([completed, second]);
         streams[1]!.onEvent({ type: "tool.status", run_id: "run", event_id: 4, data: { ...second, status: "failed" } });
         streams[1]!.onEvent({ type: "tool.status", run_id: "run", event_id: 5, data: second });
         expect(restored?.[1]?.data.status).toBe("failed");

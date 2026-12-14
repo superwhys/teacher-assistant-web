@@ -83,12 +83,13 @@
                     aria-live="polite" :aria-busy="responding">
                     <div class="agent-timeline-label">当前班级 · {{ semesterName }}</div>
                     <!-- 工具先于正文出现，用运行 ID 保留老师在流式回复期间手动选择的展开状态。 -->
-                    <article v-for="message in messages" :key="message.toolCalls.length ? 'tools:' + message.runId : message.id" class="agent-message"
+                    <article v-for="message in messages" :key="message.toolStages.length ? 'tools:' + message.runId : message.id" class="agent-message"
                         :class="`agent-message--${message.role}`" :aria-label="message.role === 'user' ? '你' : '小慢'">
                         <div v-if="message.role === 'assistant'" class="agent-message__sender">
                             <XiaomanAvatar :size="26" /><span>小慢</span>
                         </div>
-                        <AgentToolSteps v-if="message.toolCalls.length" :calls="message.toolCalls" :complete="message.complete" />
+                        <AgentToolSteps v-if="message.toolStages.length" :stages="message.toolStages"
+                            :complete="message.complete" :duration-ms="message.durationMs" />
                         <AgentMarkdown v-if="message.role === 'assistant' && message.text && !message.actions.length"
                             :content="message.text" />
                         <p v-else-if="message.role === 'user' && message.text" class="agent-message__text">{{ message.text }}</p>
@@ -146,7 +147,7 @@
                             {{ links.get(message.runId)?.label }} <ArrowRight aria-hidden="true" />
                         </button>
                         <p v-if="message.error" class="agent-message__error" role="status">{{ message.error }}</p>
-                        <p v-if="message.durationMs !== undefined" class="agent-message__duration">
+                        <p v-if="!message.toolStages.length && message.durationMs !== undefined" class="agent-message__duration">
                             耗时 {{ formatDuration(message.durationMs) }}
                         </p>
                     </article>
@@ -367,7 +368,7 @@ function resizeComposer() {
 
 function assistantContent(items: AgentChatMessage[]): string {
     return JSON.stringify(items.filter(message => message.role === "assistant")
-        .map(message => [message.id, message.text, message.toolCalls, message.actions, message.error]));
+        .map(message => [message.id, message.text, message.toolStages, message.actions, message.error]));
 }
 
 async function sendMessage(prompt = draft.value) {

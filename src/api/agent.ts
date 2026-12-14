@@ -43,6 +43,10 @@ function validPayload(type: string, data: unknown, runId: string): boolean {
         case "tool.status": return typeof data.tool === "string" && typeof data.status === "string"
             && ["running", "completed", "failed"].includes(data.status)
             && (data.purpose === undefined || typeof data.purpose === "string")
+            && (data.stage_id === undefined || (typeof data.stage_id === "number" && Number.isSafeInteger(data.stage_id) && data.stage_id > 0))
+            && (data.stage_title === undefined || typeof data.stage_title === "string")
+            && (data.tool_title === undefined || typeof data.tool_title === "string")
+            && validDuration(data.duration_ms) && validDuration(data.stage_duration_ms)
             && ((data.call_id === undefined && data.step === undefined)
                 || (typeof data.call_id === "string" && data.call_id.length > 0
                     && typeof data.step === "number" && Number.isSafeInteger(data.step) && data.step > 0

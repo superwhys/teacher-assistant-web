@@ -52,6 +52,7 @@ declare module 'vue' {
     IEpArrowDown: typeof import('~icons/ep/arrow-down')['default']
     IEpArrowLeft: typeof import('~icons/ep/arrow-left')['default']
     IEpArrowRight: typeof import('~icons/ep/arrow-right')['default']
+    IEpBell: typeof import('~icons/ep/bell')['default']
     IEpBox: typeof import('~icons/ep/box')['default']
     IEpCheck: typeof import('~icons/ep/check')['default']
     IEpCircleCheckFilled: typeof import('~icons/ep/circle-check-filled')['default']

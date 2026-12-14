@@ -22,7 +22,7 @@ const failed = ref(false)
 type Result = { kind: string; label: string; path: string; initials?: string }
 const records = ref<Result[]>([])
 const entries = computed(() => [
-    { kind: '课堂', label: '快速评分 · 连续点评', path: '/students/classroom' },
+    { kind: '课堂', label: '课堂模式 · 选人评分与连续点评', path: '/students/classroom' },
     ...(!session.isCommonSubscription && session.supportsStudentGroups ? [
         { kind: '课堂', label: '班级座位表', path: '/students/classroom?mode=seats' },
         ...(session.canAccess('/dashboard') ? [{ kind: '课堂', label: '小组积分 PK', path: '/students/classroom?mode=pk' }] : []),
@@ -80,7 +80,11 @@ function move(direction: number) {
 function open(item?: Result) {
     if (!item || !session.canAccess(item.path)) return
     emit('close')
-    void router.push(item.path)
+    if (router.currentRoute.value.path === '/students/classroom' && item.path.split('?')[0] === '/students/classroom') {
+        void router.replace(item.path)
+    } else {
+        void router.push(item.path)
+    }
 }
 </script>
 

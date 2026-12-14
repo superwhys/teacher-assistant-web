@@ -3,7 +3,7 @@
         <PageHeader eyebrow="STUDENT MANAGEMENT" title="学生管理"
             :description="supportsStudentGroups ? `${studentCards.length} 名学生 · ${groupChips.length} 个小组` : `${studentCards.length} 名学生 · 基础学生名单`">
             <template v-if="hasActiveClass && studentCards.length" #actions>
-                <router-link v-if="hasActiveClass && canWrite && !isArchivedSemester && session.canAccess('/points')" class="primary-button" to="/students/classroom">
+                <router-link v-if="canScore && session.canAccess('/students/classroom')" class="primary-button" to="/students/classroom">
                     <i-ep-monitor aria-hidden="true" />课堂模式
                 </router-link>
                 <router-link v-if="session.canAccess('/students/collection-tasks')" class="ghost-button" to="/students/collection-tasks">
@@ -1300,6 +1300,8 @@ watch(filteredStudents, () => {
     display: grid;
     gap: 18px;
 }
+
+.students-view :deep(.page-header__actions a) { text-decoration: none; }
 
 .students-manage-button svg,
 .students-view-switch svg,

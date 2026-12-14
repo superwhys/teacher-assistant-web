@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useAgentPage } from '@/v3/composables/useAgentPage'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { pinyin } from 'pinyin-pro'
 import { ElMessage } from 'element-plus'
 import { studentManager } from '@/managers/student'
@@ -11,6 +11,7 @@ import { useSessionStore } from '@/stores/sessionStore'
 import { useClassScoring, type ScoringRule } from '@/v3/composables/useClassScoring'
 import { useClassroomBoard } from '@/v3/composables/useClassroomBoard'
 import { orderedRules, reconcileSeats, toggleRange } from '@/utils/classroom'
+import { routeKeyForPath } from '@/utils/menuAccess'
 import { AGENT_ACTION_SUCCEEDED_EVENT, type AgentActionSucceededDetail } from '@/utils/agentEvents'
 import type { StudentDTO, StudentGroupDTO } from '@/types/student'
 import type { RuleGroup } from '@/types/points'
@@ -23,8 +24,22 @@ import GroupChallenge from '@/v3/components/students/GroupChallenge.vue'
 import ProjectionButton from '@/v3/components/tools/ProjectionButton.vue'
 
 const route = useRoute()
+const router = useRouter()
 const cache = useCacheStore()
 const session = useSessionStore()
+const previousPath = router.options.history.state.back
+const previousMenu = computed(() => {
+    if (typeof previousPath !== 'string' || !session.canAccess(previousPath)) return
+    const key = routeKeyForPath(previousPath)
+    if (key === 'students/classroom') return
+    return session.sidebar.find(menu => menu.route_key === key)
+})
+
+function leaveClassroom() {
+    if (previousMenu.value) router.back()
+    else void router.replace('/students')
+}
+
 const classId = computed(() => cache.getActiveClassId())
 const semesterId = computed(() => cache.getActiveSemesterId())
 const students = ref<StudentDTO[]>([])
@@ -195,7 +210,12 @@ async function toggleLesson() {
 <template>
     <div class="classroom">
         <header class="room-head">
-            <h1>{{ projecting ? cache.getActiveClassName() : '课堂模式' }}</h1>
+            <div class="room-title">
+                <button v-if="!projecting" type="button" class="ghost-button" :disabled="applying || saving" @click="leaveClassroom">
+                    <i-ep-arrow-left aria-hidden="true" />返回{{ previousMenu?.name || '学生管理' }}
+                </button>
+                <h1>{{ projecting ? cache.getActiveClassName() : '课堂模式' }}</h1>
+            </div>
             <div class="room-actions">
                 <RouterLink v-if="session.canAccess('/tools/rollcall') && !projecting" class="ghost-button" to="/tools/rollcall">点名</RouterLink>
                 <button v-if="board && writable" class="primary-button" type="button" :disabled="saving || applying" @click="toggleLesson">
@@ -332,6 +352,9 @@ async function toggleLesson() {
     display:flex; gap:8px; align-items:center; flex-wrap:wrap;
 }
 .room-head { justify-content:space-between; }
+.room-title { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
+.room-title svg { width:16px; height:16px; }
+.room-actions a { text-decoration:none; }
 h1 { margin:0; font-size:clamp(22px,2vw,30px); }
 button { cursor:pointer; }
 button:disabled { cursor:default; }
@@ -391,6 +414,7 @@ input { min-height:44px; border:1px solid var(--ta-line-strong); padding:8px 10p
     .classroom { gap:8px; }
     .room-head h1 { font-size:18px; }
     .room-actions { gap:4px; }
+    .room-head .room-actions { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; width:100%; gap:6px; }
     .room-tabs { width:100%; }
     .room-tabs button { padding:0 6px; flex:1; }
     .room-actions :is(.ghost-button,.primary-button) { padding-inline:7px!important; }

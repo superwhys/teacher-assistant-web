@@ -1,7 +1,11 @@
 <template>
     <section class="tools-standalone-page-frame">
         <div class="tools-standalone-page-frame__toolbar">
-            <RouterLink to="/tools" class="tools-standalone-page-frame__back">
+            <button v-if="fromClassroom" type="button" class="tools-standalone-page-frame__back" @click="router.back()">
+                <i-ep-arrow-left aria-hidden="true" />
+                <span>返回课堂模式</span>
+            </button>
+            <RouterLink v-else to="/tools" class="tools-standalone-page-frame__back">
                 <i-ep-arrow-left aria-hidden="true" />
                 <span>返回工具列表</span>
             </RouterLink>
@@ -15,9 +19,18 @@
 
 <script setup lang="ts">
 import ProjectionButton from "./ProjectionButton.vue"
-import { RouterLink } from "vue-router";
+import { computed } from "vue"
+import { RouterLink, useRouter } from "vue-router";
+import { useSessionStore } from "@/stores/sessionStore"
+import { routeKeyForPath } from "@/utils/menuAccess"
 
 defineOptions({ name: "ToolsStandalonePageFrame" })
+
+const router = useRouter()
+const session = useSessionStore()
+const previousPath = router.options.history.state.back
+const fromClassroom = computed(() => typeof previousPath === "string"
+    && routeKeyForPath(previousPath) === "students/classroom" && session.canAccess(previousPath))
 
 /** 定义工具独立页面框架属性。 */
 interface ToolsStandalonePageFrameProps {
@@ -53,6 +66,7 @@ withDefaults(defineProps<ToolsStandalonePageFrameProps>(), {
 }
 
 .tools-standalone-page-frame__back {
+    cursor: pointer;
     min-height: 36px;
     padding: 0 11px;
     display: inline-flex;

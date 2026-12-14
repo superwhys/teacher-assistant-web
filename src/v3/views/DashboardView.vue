@@ -11,7 +11,7 @@
         </div>
         <template v-else>
             <nav class="home-actions" aria-label="课堂快捷入口">
-                <RouterLink v-if="canWrite && session.canAccess('/students/classroom')" class="quick-score" to="/students/classroom"><i-ep-star-filled />快速评分</RouterLink>
+                <RouterLink v-if="canWrite && session.canAccess('/students/classroom')" class="classroom-link" to="/students/classroom"><i-ep-monitor aria-hidden="true" />课堂模式</RouterLink>
                 <RouterLink v-if="session.canAccess('/tools/rollcall')" to="/tools/rollcall"><i-ep-user />随机点名</RouterLink>
                 <RouterLink v-if="session.canAccess('/tools/timer')" to="/tools/timer"><i-ep-timer />课堂计时</RouterLink>
                 <RouterLink v-if="session.canAccess('/students/collection-tasks')" to="/students/collection-tasks"><i-ep-tickets />作业收交</RouterLink>
@@ -260,8 +260,7 @@ watch([() => cacheStore.profile?.id, currentClassId, currentSemesterId], async (
 }
 .home-actions a:hover { border-color:var(--ta-blue); }
 .home-actions svg { width:20px; color:var(--ta-blue); }
-.home-actions .quick-score { color:var(--ta-blue); }
-.quick-score svg { color:inherit; }
+.home-actions .classroom-link { color:var(--ta-blue); }
 
 .summary-grid {
     display: grid;

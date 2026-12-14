@@ -90,10 +90,6 @@
                             class="header-actions__button subscribe-link" aria-label="查看角色开通与续费">
                             开通 / 续费
                         </RouterLink>
-                        <RouterLink v-if="!isPlatformPage && sessionStore.canWrite && currentSemesterStatus === 1 && sessionStore.canAccess('/students/classroom') && sessionStore.canAccess('/points') && route.path !== '/students/classroom'"
-                            to="/students/classroom" class="header-actions__button header-points-link">
-                            <i-ep-monitor aria-hidden="true" />课堂模式
-                        </RouterLink>
                         <AgentAssistant v-if="!isPlatformPage && sessionStore.canUseAgent && cacheStore.isAuthenticated && !cacheStore.isLocked"
                             ref="assistant" :selection="agentSelection" :can-access="sessionStore.canAccess" @navigate="router.push($event)"
                             :class-id="activeClassId" :class-name="currentClassName" :page="route.path"
@@ -1230,12 +1226,6 @@ onMounted(() => {
     background: var(--ta-blue-hover);
 }
 
-.header-points-link {
-    color: var(--ta-blue);
-    border-color: #d8e6dd;
-    background: var(--ta-blue-soft);
-}
-
 .header-actions__button.is-icon {
     width: 34px;
     padding: 0;
@@ -1398,7 +1388,7 @@ onMounted(() => {
     }
 
     .mobile-platform-trigger { display: inline-flex; }
-    .header-actions .subscribe-link, .header-actions .header-points-link { display: none; }
+    .header-actions .subscribe-link { display: none; }
     .header-actions { gap: 2px; }
     .header-actions .header-actions__button { min-width: 44px; min-height: 44px; border: 0; background: transparent; }
     .context-bar { gap: 2px; flex: 1; }
@@ -1493,15 +1483,6 @@ onMounted(() => {
         max-width: min(46vw, 210px);
         overflow: hidden;
         text-overflow: ellipsis;
-    }
-
-    .header-points-link span {
-        display: none;
-    }
-
-    .header-points-link {
-        width: 34px;
-        padding: 0;
     }
 
     .timer-finished-dialog__actions,

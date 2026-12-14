@@ -1,10 +1,10 @@
 <template>
     <div class="points-view">
         <PageHeader title="积分中心" :description="activeContentTab === 'rules' ? rulesDescription : activeClassName">
-            <template #actions>
-                <RouterLink v-if="canMutatePoints && (activeContentTab !== 'records' || !filters.semester) && session.canAccess('/students/classroom')" class="primary-button" to="/students/classroom">
-                    <i-ep-monitor aria-hidden="true" />快速评分
-                </RouterLink>
+            <template v-if="canQuickScore" #actions>
+                <button type="button" class="primary-button" aria-haspopup="dialog" @click="quickScoreVisible = true">
+                    <i-ep-edit-pen aria-hidden="true" />快速评分
+                </button>
             </template>
         </PageHeader>
         <nav class="points-tabs" aria-label="积分功能">
@@ -62,6 +62,10 @@
         </PointsContentPanel>
         <ActivityPanel v-if="activeContentTab === 'analysis' && activeClassId && currentSemesterId"
             :class-id="activeClassId" :semester-id="currentSemesterId" :refresh="analysisVersion" />
+        <PointsQuickScoreDialog v-if="canQuickScore && activeClassId && currentSemesterId" v-model="quickScoreVisible"
+            :class-id="activeClassId" :semester-id="currentSemesterId" :initial-student-id="activeContentTab === 'records' ? filters.student : undefined"
+            :rule-groups="ruleGroups" :rules-loading="ruleGroupsLoading" :rules-error="ruleGroupsError"
+            @retry-rules="loadRuleGroups" @changed="handleRecordsChanged" />
         <StudentsConfirmDialog :model-value="!!undoTarget" title="确认撤回评分"
             :description="undoTarget?.collection_task_id ? '撤回后，作业清单将同步标记奖励已撤回。' : '仅撤回下方这次操作，其他记录不受影响。'"
             :message="undoTarget ? undoLabel(undoTarget) : ''" confirm-text="确认撤回" @confirm="confirmUndo" @update:model-value="!$event && (undoTarget = null)" />
@@ -113,6 +117,7 @@ import PointsContentPanel from "@/v3/components/points/PointsContentPanel.vue";
 import PointsExportDialog from "@/v3/components/points/PointsExportDialog.vue";
 import PointsImportItemsDialog from "@/v3/components/points/PointsImportItemsDialog.vue";
 import PointsImportRecordsDialog from "@/v3/components/points/PointsImportRecordsDialog.vue";
+import PointsQuickScoreDialog from "@/v3/components/points/PointsQuickScoreDialog.vue";
 import PointsRuleGroupDialog from "@/v3/components/points/PointsRuleGroupDialog.vue";
 import PointsRuleItemDialog from "@/v3/components/points/PointsRuleItemDialog.vue";
 import PointsRulesManagePanel from "@/v3/components/points/PointsRulesManagePanel.vue";
@@ -284,6 +289,10 @@ const activeSemesterStatus = computed<number | null>(() => cacheStore.getActiveS
 const hasActiveClass = computed<boolean>(() => typeof activeClassId.value === "number")
 const isArchivedSemester = computed<boolean>(() => hasActiveClass.value && activeSemesterStatus.value === 2)
 const canMutatePoints = computed<boolean>(() => canWrite.value && hasActiveClass.value && !isArchivedSemester.value)
+const quickScoreVisible = ref(false)
+const canQuickScore = computed(() => canWrite.value && !!activeClassId.value && !!currentSemesterId.value
+    && activeSemesterStatus.value === 1 && (activeContentTab.value !== "records" || !filters.value.semester)
+    && session.canAccess("/students") && session.canAccess("/points"))
 
 const currentQuery = computed(() => ledgerQuery(filters.value, historyKeyword.value, historySign.value, currentSemesterId.value))
 const canUndoHistory = computed(() => canMutatePoints.value && !filters.value.semester && !recordsLoading.value && !recordsError.value && !!currentQuery.value)
@@ -1186,6 +1195,7 @@ watch([() => cacheStore.profile?.id, activeClassId, () => cacheStore.getActiveSe
     historyScope = ""
     resetDeferredLoadState()
     undoTarget.value = null
+    quickScoreVisible.value = false
     exportDialogVisible.value = false
     resetFilters()
     if (!previous.length) readLink()

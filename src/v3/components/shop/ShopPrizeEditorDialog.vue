@@ -19,6 +19,16 @@
                         </el-form-item>
                     </div>
 
+                    <el-form-item label="商品分类">
+                        <el-input v-model="form.category" maxlength="40" placeholder="如文具、活动、奖励券" :disabled="!canWrite" />
+                    </el-form-item>
+                    <el-form-item label="图片链接（可选）">
+                        <el-input v-model.trim="form.image_url" maxlength="1024" placeholder="https://…" :disabled="!canWrite" />
+                    </el-form-item>
+                    <el-form-item>
+                        <label><input v-model="form.is_voucher" type="checkbox" :disabled="!canWrite" /> 奖励券（兑换后可整单核销一次）</label>
+                    </el-form-item>
+
                     <el-form-item label="商品图标">
                         <el-select v-model="form.icon" placeholder="请选择图标" style="width: 100%;" :disabled="!canWrite">
                             <el-option v-for="option in shopIconOptions" :key="option.value" :label="option.label"
@@ -40,7 +50,8 @@
 
             <aside class="editor-preview">
                 <div class="editor-preview__visual" :class="visualClass">
-                    <component :is="iconComponent" />
+                    <img v-if="form.image_url?.startsWith('https://')" referrerpolicy="no-referrer" :src="form.image_url" alt="商品预览" />
+                    <component v-else :is="iconComponent" />
                 </div>
 
                 <div class="editor-preview__meta">
@@ -89,6 +100,9 @@ type ShopPrizeEditorMode = "add" | "edit"
 
 /** 定义商品编辑表单结构。 */
 interface ShopPrizeEditorForm {
+    category: string
+    image_url: string
+    is_voucher: boolean
     description: string
     icon: string
     id: number
@@ -147,6 +161,7 @@ function normalizePositiveNumber(value: number, allowZero = false): number {
 </script>
 
 <style scoped>
+.editor-preview__visual img { width:100%; height:120px; object-fit:contain; }
 .editor-layout {
     display: grid;
     grid-template-columns: minmax(0, 1.2fr) minmax(260px, 0.8fr);

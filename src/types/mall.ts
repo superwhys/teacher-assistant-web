@@ -3,6 +3,9 @@
  */
 
 export type Prize = {
+    category?: string
+    image_url?: string
+    is_voucher?: boolean
     description?: string
     icon?: string
     id?: number
@@ -12,6 +15,8 @@ export type Prize = {
 }
 
 export type PrizeRecord = {
+    used_at?: string
+    is_voucher?: boolean
     count?: number
     created_at?: string | number
     description?: string
@@ -23,6 +28,9 @@ export type PrizeRecord = {
 }
 
 export type CreatePrizeReq = {
+    category?: string
+    image_url?: string
+    is_voucher?: boolean
     description?: string
     icon?: string
     name?: string
@@ -31,6 +39,10 @@ export type CreatePrizeReq = {
 }
 
 export type UpdatePrizeReq = {
+    expected_stock?: number
+    category?: string
+    image_url?: string
+    is_voucher?: boolean
     description?: string
     icon?: string
     id?: number
@@ -40,6 +52,9 @@ export type UpdatePrizeReq = {
 }
 
 export type ExchangePrizeReq = {
+    client_request_id?: string
+    expected_points?: number
+    semester_id?: number
     class_id?: number
     count?: number
     prize_id?: number
@@ -56,11 +71,13 @@ export type PaginatedPrizeResp = {
 }
 
 export type PaginatedPrizeRecordResp = {
+    prize_counts?: Record<number, number>
     items?: PrizeRecord[]
     total?: number
 }
 
 export type ListPrizeRecordsQuery = {
+    include_counts?: number
     class_id?: number
     limit?: number
     offset?: number

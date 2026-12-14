@@ -12,7 +12,7 @@ import { effectiveEntitlementState, entitlementDeadline, entitlementMessage as d
 import { ENTITLEMENT_REJECTED_EVENT } from '@/utils/entitlementEvents'
 import { isPlatformPage, isPlatformPath, PLATFORM_MENUS } from '@/utils/platformAccess'
 
-const commonRoutes = new Set(['students', 'points', 'tools', 'tools/timer', 'tools/rollcall', 'settings'])
+const commonRoutes = new Set(['students', 'students/classroom', 'points', 'tools', 'tools/timer', 'tools/rollcall', 'settings'])
 
 export const useSessionStore = defineStore('session', () => {
     const cacheStore = useCacheStore()
@@ -52,6 +52,7 @@ export const useSessionStore = defineStore('session', () => {
     const platformSidebar = computed(() => isSuperAdmin.value ? PLATFORM_MENUS : [])
     function allowsBusinessRoute(routeKey: string): boolean {
         if (isCommonSubscription.value && !commonRoutes.has(routeKey)) return false
+        if (routeKey === 'students/classroom') return canWrite.value && canAccessPath(allSidebar.value, '/points')
         if (routeKey === 'students/collection-tasks') return !isPreparation.value && entitlementState.value !== 'unavailable'
         return canWrite.value || (routeKey !== 'tools/timer' && routeKey !== 'tools/rollcall')
     }

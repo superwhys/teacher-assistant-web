@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { requestId as newRequestId } from '@/utils/requestId'
 import { ref, computed, watch, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
@@ -464,7 +465,9 @@ async function onSelectRule(rule: { id: number; name: string; sign: 'plus' | 'mi
 
     pointsApplying.value = true
     try {
-        await pointsManager.applyRuleBatch(activeClassId.value, rule.id, ids)
+        await pointsManager.applyRuleBatch({ class_id: activeClassId.value, semester_id: cacheStore.getActiveSemesterId() ?? 0,
+            rule_id: rule.id, student_ids: ids, expected_points: rule.sign === 'plus' ? rule.points : -rule.points,
+            count: 1, client_request_id: newRequestId() })
         await refreshStudentsAndRanking()
         selectorVisible.value = false
         const target = ids.length > 3

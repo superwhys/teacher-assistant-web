@@ -22,9 +22,10 @@ const chatState = {
 vi.mock("@/v3/composables/useAgentChat", () => ({
     useAgentChat: () => ({ ...chatState, ...mocks }),
 }));
-vi.mock("element-plus", async () => {
+vi.mock("element-plus", async (importOriginal) => {
     const { defineComponent } = await import("vue");
     return {
+        ...await importOriginal<typeof import("element-plus")>(),
         ElDrawer: defineComponent({
             setup(_, { slots }) {
                 return () => [slots.header?.(), slots.default?.()];
@@ -41,6 +42,7 @@ interface AssistantState {
     draft: string;
     messages: AgentChatMessage[];
     starters: { label: string; prompt: string }[];
+    openDraft(text: string): boolean;
     sendMessage(prompt?: string): Promise<void>;
     canConfirm(action: AgentAction): boolean;
     actionLabel(action: AgentAction): string;
@@ -129,6 +131,20 @@ afterEach(() => {
 });
 
 describe("AgentAssistant server interaction", () => {
+    it("opens a suggested question as a draft without sending or overwriting the teacher's text", async () => {
+        const state = mountAssistant();
+        const question = state.starters[0]!.prompt;
+        expect(state.openDraft(question)).toBe(true);
+        await nextTick();
+        expect(state.visible).toBe(true);
+        expect(mocks.open).toHaveBeenCalledOnce();
+        expect(state.draft).toBe(question);
+        state.draft = "只看今天上午";
+        expect(state.openDraft(question)).toBe(false);
+        expect(state.draft).toBe("只看今天上午");
+        expect(mocks.send).not.toHaveBeenCalled();
+    });
+
     it("grows the draft input to its content, caps it and restores its height after clearing", async () => {
         const state = mountAssistant();
         let measuredHeight = 96;
@@ -413,6 +429,17 @@ describe("AgentAssistant history display", () => {
             items: [], loading: false, error: "", hasMore: false, disabled: false, ...props,
         }));
     }
+
+    it("identifies the AI launcher and introduces Xiaoman before a question is sent", async () => {
+        const html = await renderToString(createSSRApp(AgentAssistant, {
+            userId: "teacher", classId: 7, semesterId: 70,
+        }));
+        expect(html).toContain('aria-label="打开 AI 助手小慢"');
+        expect(html).toContain("老师好，我是小慢");
+        expect(html).toContain('aria-label="发送给小慢的消息"');
+        expect(mocks.open).not.toHaveBeenCalled();
+        expect(mocks.send).not.toHaveBeenCalled();
+    });
 
     it("shows an accessible history button in the assistant header", async () => {
         const html = await renderToString(createSSRApp(AgentAssistant, {

@@ -9,6 +9,21 @@ export type Wallet = {
     total_points?: number
 }
 
+export interface BatchPointsReq {
+    class_id: number
+    semester_id: number
+    student_ids: number[]
+    rule_id: number
+    count: number
+    expected_points: number
+    client_request_id: string
+}
+
+export interface BatchPointsResult {
+    operation_id: number
+    wallets: Wallet[]
+}
+
 export type ApplyPointsReq = {
     semester_id?: number
     class_id?: number
@@ -40,6 +55,11 @@ export type ExportType = 'final' | 'records'
 export type ExportSort = 'points_desc' | 'points_asc' | 'name_desc' | 'name_asc'
 
 export type ExportPointsRecordsPreviewReq = {
+    semester_id?: number
+    source?: number
+    type?: number
+    name?: string
+    student_id?: number
     class_id?: number
     export_type?: ExportType
     from?: string
@@ -60,6 +80,11 @@ export type ExportPointsRecordsReq = {
 }
 
 export type Record = {
+    operation_id?: number
+    student_count?: number
+    repetitions?: number
+    collection_task_id?: number
+    semester_id?: number
     after_balance?: number
     amount?: number
     before_balance?: number
@@ -75,12 +100,26 @@ export type Record = {
     user_id?: number
 }
 
+export interface PointsSummary {
+    awarded: number
+    deducted: number
+    net_change: number
+    participating_students: number
+    records: number
+    daily: { date: string; awarded: number; deducted: number; records: number }[]
+}
+
 export type PaginatedRecordResp = {
+    summary?: PointsSummary
     items?: Record[]
     total?: number
 }
 
 export type ListApplyRecordsQuery = {
+    semester_id?: number
+    source?: number
+    group_id?: number
+    view?: 'list' | 'summary'
     class_id?: number
     student_id?: number
     rule_id?: number
@@ -105,6 +144,9 @@ export type CreateRuleReq = {
 }
 
 export type UpdateRuleReq = {
+    disabled?: boolean
+    pinned?: boolean
+    sort_order?: number
     icon?: string
     name?: string
     points?: number
@@ -113,6 +155,9 @@ export type UpdateRuleReq = {
 }
 
 export type Rule = {
+    disabled?: boolean
+    pinned?: boolean
+    sort_order?: number
     icon?: string
     id?: number
     name?: string

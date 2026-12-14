@@ -22,6 +22,8 @@ vi.mock('element-plus/es/components/table-column/style/css', () => ({}))
 vi.mock('@/v3/components/AppDialogShell.vue', () => ({ default: { render: () => null } }))
 
 interface ExportState {
+    resetDialogState: () => void
+    buildPreviewRequest: () => unknown
     canExport: boolean
     refreshPreview: () => Promise<void>
     handleExport: () => Promise<void>
@@ -33,9 +35,9 @@ const renderer = createRenderer<object, object>({
     setText: () => {}, setElementText: () => {}, parentNode: () => null, nextSibling: () => null,
 })
 let app: App | undefined
-function mountExport(): ExportState {
+function mountExport(filters?: object): ExportState {
     app = renderer.createApp({ ...PointsExportDialog, render: () => null }, {
-        modelValue: false, activeClassId: 7, activeClassName: '一班', groupOptions: [], ruleOptions: [],
+        filters, modelValue: false, activeClassId: 7, activeClassName: '一班', groupOptions: [], ruleOptions: [],
     })
     app.provide(ssrContextKey, { modules: new Set() })
     return (app.mount({}).$ as unknown as { setupState: ExportState }).setupState
@@ -50,6 +52,17 @@ beforeEach(() => {
 afterEach(() => { app?.unmount(); app = undefined; vi.unstubAllGlobals() })
 
 describe('points export commercial access', () => {
+    it('沿用记录列表中的学期、学生、分组、来源、类型和时间', () => {
+        const filter = { semester_id: 22, student_id: 42, group_id: 2, type: 2, source: 2, rule_id: 9, name: '小明',
+            from: '2026-11-30T00:00:00+08:00', to: '2026-11-30T23:59:59.999+08:00' }
+        const state = mountExport(filter)
+        state.resetDialogState()
+        expect(state.buildPreviewRequest()).toMatchObject({
+            class_id: 7, semester_id: 22, student_id: 42, student_group_id: 2, type: 2, source: 2, name: '小明',
+            rule_ids: [9], export_type: 'records', from: '2026-11-29T16:00:00.000Z', to: '2026-11-30T15:59:59.999Z',
+        })
+    })
+
     it('blocks both preview and download when an already prepared export expires', async () => {
         const state = mountExport()
         await state.refreshPreview()

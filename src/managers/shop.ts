@@ -53,14 +53,20 @@ export const shopManager = {
         return items
     },
 
-    async exchangePrize(classId: number, prizeId: number, studentId: number, count: number): Promise<void> {
+    async exchangePrize(classId: number, prizeId: number, studentId: number, count: number,
+        intent?: Pick<ExchangePrizeReq, 'client_request_id' | 'expected_points' | 'semester_id'>): Promise<void> {
         const payload: ExchangePrizeReq = {
+            ...intent,
             class_id: classId,
             prize_id: prizeId,
             student_id: studentId,
             count,
         }
         await mallApi.exchangePrize(payload)
+    },
+
+    async useVoucher(orderId: number): Promise<void> {
+        await mallApi.useVoucher(orderId)
     },
 
     async undoExchangePrize(orderId: number): Promise<void> {

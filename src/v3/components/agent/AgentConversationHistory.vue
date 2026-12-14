@@ -17,7 +17,7 @@
             <div v-else-if="!items.length && !error" class="agent-history__empty" role="status">
                 <ChatDotRound aria-hidden="true" />
                 <strong>还没有历史对话</strong>
-                <p>和小 Y 聊聊，之后可以在这里继续。</p>
+                <p>和小慢聊聊，之后可以在这里继续。</p>
             </div>
 
             <ul v-if="items.length" class="agent-history__items">

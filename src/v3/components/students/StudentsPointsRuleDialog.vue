@@ -171,7 +171,7 @@ const uiGroups = computed<UiGroup[]>(() => {
                 .map((rule): UiRule | null => {
                     const ruleId = toNumber(rule.id, 0)
                     const ruleName = (rule.name ?? "").trim()
-                    if (!ruleId || !ruleName) {
+                    if (!ruleId || !ruleName || rule.disabled) {
                         return null
                     }
 

@@ -1,21 +1,17 @@
 <template>
-    <button ref="launcherRef" type="button" class="agent-launcher" :class="{ 'is-open': visible }"
-        aria-label="打开小 Y" title="找小 Y 帮忙" aria-haspopup="dialog" :aria-expanded="visible"
-        aria-controls="agent-assistant-panel" @click="visible = !visible">
-        <XiaoYAvatar :size="56" :animated="!visible" />
-        <span class="agent-launcher__label" aria-hidden="true">小 Y</span>
-    </button>
+    <AgentLauncher ref="launcherRef" :open="visible" :user-id="scopeReady ? userId : undefined"
+        :example="starters[0]?.prompt || '你能帮我做什么？'" @open="visible = true" @preview="openDraft" />
 
     <ElDrawer v-model="visible" class="agent-panel" modal-class="agent-panel-layer"
-        title="小 Y" direction="rtl" size="440px" append-to-body
-        :show-close="false" :z-index="1800" id="agent-assistant-panel"
+        title="小慢 · AI 课堂助手" direction="rtl" size="440px" append-to-body
+        :show-close="false" id="agent-assistant-panel"
         @opened="handleOpened" @closed="handleClosed">
         <template #header>
             <div class="agent-header">
-                <span class="agent-avatar"><XiaoYAvatar :size="48" :animated="visible" :mood="avatarMood" /></span>
+                <XiaomanAvatar :size="48" :animated="visible && avatarMood !== 'idle'" :mood="avatarMood" />
                 <div class="agent-header__title">
-                    <h2>小 Y <span class="agent-status-badge">{{ statusLabel }}</span></h2>
-                    <p>你的课堂小帮手</p>
+                    <h2>小慢 <span class="agent-status-badge">{{ statusLabel }}</span></h2>
+                    <p>AI 课堂助手</p>
                 </div>
                 <button type="button" class="agent-icon-button" aria-label="历史对话" title="历史对话"
                     :aria-pressed="historyVisible" :disabled="!canSwitchConversation"
@@ -26,7 +22,7 @@
                     :disabled="!canSwitchConversation" @click="startNewConversation">
                     <RefreshRight aria-hidden="true" />
                 </button>
-                <button type="button" class="agent-icon-button" aria-label="关闭小 Y" title="关闭"
+                <button type="button" class="agent-icon-button" aria-label="关闭小慢" title="关闭"
                     @click="visible = false">
                     <Close aria-hidden="true" />
                 </button>
@@ -40,6 +36,9 @@
             <span :title="semesterName">{{ semesterName }}</span>
         </div>
 
+        <div v-if="isHistorical" class="agent-notice" role="status">
+            当前页面正在查看历史学期。小慢仅查询上方所示学期。
+        </div>
         <div v-if="!scopeReady" class="agent-notice" role="status">
             请先在页面顶部选择班级和学期，再开始对话。
         </div>
@@ -60,13 +59,17 @@
                     <Loading aria-hidden="true" />正在同步对话…
                 </div>
                 <div v-else-if="messages.length === 0" class="agent-welcome">
-                    <div class="agent-welcome__mark"><XiaoYAvatar :size="76" /></div>
-                    <span class="agent-eyebrow">让日常教学，轻松一点</span>
-                    <h3>你好，老师<br />今天想先处理什么？</h3>
-                    <p>我是小 Y，你的课堂小帮手。<br />查班级、记积分，或兑换一份小奖励。</p>
-                    <div class="agent-starters">
+                    <div class="agent-welcome__intro">
+                        <XiaomanAvatar :size="84" :animated="visible" />
+                        <div>
+                            <h3>老师好，我是小慢</h3>
+                            <p v-if="scopeReady && starters.length">直接提问，或选一句示例，改好再发。</p>
+                            <p v-else>我是你的 AI 课堂助手。</p>
+                        </div>
+                    </div>
+                    <div v-if="starters.length && scopeReady" class="agent-starters">
                         <button v-for="starter in starters" :key="starter.prompt" type="button"
-                            class="agent-starter" :disabled="!canSend" @click="sendMessage(starter.prompt)">
+                            class="agent-starter" :disabled="!canSend || !!draft.trim() && !starters.some(item => item.prompt === draft)" @click="prepare(starter.prompt)">
                             <span class="agent-starter__icon" :class="starter.tone">
                                 <component :is="starter.icon" aria-hidden="true" />
                             </span>
@@ -76,14 +79,14 @@
                     </div>
                 </div>
 
-                <div v-else class="agent-messages" role="log" aria-label="与小 Y 的对话"
+                <div v-else class="agent-messages" role="log" aria-label="与小慢的对话"
                     aria-live="polite" :aria-busy="responding">
                     <div class="agent-timeline-label">当前班级 · {{ semesterName }}</div>
                     <!-- 工具先于正文出现，用运行 ID 保留老师在流式回复期间手动选择的展开状态。 -->
                     <article v-for="message in messages" :key="message.toolCalls.length ? 'tools:' + message.runId : message.id" class="agent-message"
-                        :class="`agent-message--${message.role}`" :aria-label="message.role === 'user' ? '你' : '小 Y'">
+                        :class="`agent-message--${message.role}`" :aria-label="message.role === 'user' ? '你' : '小慢'">
                         <div v-if="message.role === 'assistant'" class="agent-message__sender">
-                            <XiaoYAvatar :size="24" /><span>小 Y</span>
+                            <XiaomanAvatar :size="26" /><span>小慢</span>
                         </div>
                         <AgentToolSteps v-if="message.toolCalls.length" :calls="message.toolCalls" :complete="message.complete" />
                         <AgentMarkdown v-if="message.role === 'assistant' && message.text && !message.actions.length"
@@ -119,7 +122,7 @@
                                 <p class="agent-action__expiry">
                                     {{ isExpired(action) ? '预览已过期，请重新生成' : `请在 ${formatTime(action.expires_at)} 前确认` }}
                                 </p>
-                                <p v-if="!canWrite && !isExpired(action)" class="agent-action__expiry">
+                                <p v-if="(!canWrite || isHistorical) && !isExpired(action)" class="agent-action__expiry">
                                     当前为只读状态，暂不能确认写入。
                                 </p>
                                 <div class="agent-action__buttons">
@@ -138,6 +141,10 @@
                                 <span>{{ action.result?.summary || actionResultLabels[action.status] }}</span>
                             </div>
                         </div>
+                        <button v-if="message.role === 'assistant' && message.complete && !message.error && links.has(message.runId)"
+                            type="button" class="agent-jump" @click="goToResult(message.runId)">
+                            {{ links.get(message.runId)?.label }} <ArrowRight aria-hidden="true" />
+                        </button>
                         <p v-if="message.error" class="agent-message__error" role="status">{{ message.error }}</p>
                         <p v-if="message.durationMs !== undefined" class="agent-message__duration">
                             耗时 {{ formatDuration(message.durationMs) }}
@@ -158,18 +165,18 @@
                 </button>
             </div>
 
-            <div v-if="messages.length && !responding && !loading" class="agent-suggestions" aria-label="继续提问">
+            <div v-if="messages.length && !responding && !loading && !draft.trim()" class="agent-suggestions" aria-label="继续提问">
                 <button v-for="starter in starters" :key="starter.prompt" type="button" :disabled="!canSend"
-                    @click="sendMessage(starter.prompt)">{{ starter.label }}<ArrowRight aria-hidden="true" /></button>
+                    @click="prepare(starter.prompt)">{{ starter.label }}<ArrowRight aria-hidden="true" /></button>
             </div>
 
             <form class="agent-composer" @submit.prevent="sendMessage()">
                 <div class="agent-composer__input">
-                    <textarea ref="inputRef" v-model="draft" rows="2" maxlength="1000" aria-label="发送给小 Y 的消息"
-                        :disabled="!scopeReady || loading" placeholder="试着问我，或者描述你想做的事…"
+                    <textarea ref="inputRef" v-model="draft" rows="2" maxlength="1000" aria-label="发送给小慢的消息"
+                        :disabled="!scopeReady || loading" placeholder="问小慢，或说说你想做的事…"
                         @keydown="handleInputKeydown" />
                     <div class="agent-composer__toolbar">
-                        <span><span class="agent-mode-dot" />小 Y · 课堂助手</span>
+                        <span><span class="agent-mode-dot" />小慢 · AI 课堂助手</span>
                         <button v-if="responding" type="button" class="agent-send-button" aria-label="停止回复" :disabled="stopping" @click="cancel">
                             <span class="agent-stop-icon" />
                         </button>
@@ -186,7 +193,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { ElDrawer } from "element-plus";
 import {
     ArrowDown,
@@ -205,14 +212,18 @@ import {
     Top,
     WarningFilled,
 } from "@element-plus/icons-vue";
+import type { AgentSelection } from "@/v3/composables/useAgentPage";
+import { assistantLinks, pagePrompts } from "./agentShortcuts";
 import type { AgentAction } from "@/types/agent";
 import { notifyAgentActionSucceeded } from "@/utils/agentEvents";
 import { useAgentChat } from "@/v3/composables/useAgentChat";
-import AgentMarkdown from "./AgentMarkdown.vue";
 import AgentToolSteps from "./AgentToolSteps.vue";
 import AgentConversationHistory from "./AgentConversationHistory.vue";
-import XiaoYAvatar from "./XiaoYAvatar.vue";
+import AgentLauncher from "./AgentLauncher.vue";
+import XiaomanAvatar from "./XiaomanAvatar.vue";
 import { formatDuration, toChatMessages, type AgentChatMessage } from "./agentPresentation";
+
+const AgentMarkdown = defineAsyncComponent(() => import("./AgentMarkdown.vue"));
 
 const props = withDefaults(defineProps<{
     classId?: number | null;
@@ -221,17 +232,24 @@ const props = withDefaults(defineProps<{
     semesterName?: string;
     userId?: string;
     canWrite?: boolean;
+    page?: string;
+    selection?: AgentSelection;
+    canAccess?: (path: string) => boolean;
 }>(), {
     className: "请选择班级",
     semesterName: "请选择学期",
     canWrite: false,
+    page: "",
+    canAccess: () => true,
 });
 
+const emit = defineEmits<{ navigate: [to: string] }>();
+const isHistorical = computed(() => !!props.selection?.semester && props.selection.semester !== props.semesterId);
 const visible = ref(false);
 const historyVisible = ref(false);
 const draft = ref("");
 const now = ref(Date.now());
-const launcherRef = ref<HTMLButtonElement>();
+const launcherRef = ref<InstanceType<typeof AgentLauncher>>();
 const inputRef = ref<HTMLTextAreaElement>();
 const conversationRef = ref<HTMLElement>();
 const followLatest = ref(true);
@@ -266,11 +284,33 @@ const avatarMood = computed(() => {
     }
     return loading.value || sending.value || responding.value ? "thinking" : "idle";
 });
-const starters = [
-    { label: "看看班级这一周", prompt: "总结本周班级积分", icon: DataAnalysis, tone: "agent-starter__icon--0" },
-    { label: "为学生的进步加分", prompt: "为学生的进步加分", icon: Star, tone: "agent-starter__icon--1" },
-    { label: "兑换一份小奖励", prompt: "查看可以兑换的奖品", icon: Present, tone: "agent-starter__icon--2" },
-];
+const starters = computed(() => pagePrompts(isHistorical.value ? "" : props.page, isHistorical.value ? undefined : props.selection,
+    props.canWrite && !isHistorical.value, props.canAccess).map((item, index) => ({
+        ...item, icon: [DataAnalysis, Star, Present][index], tone: "agent-starter__icon--" + index,
+    })));
+const links = computed(() => assistantLinks(conversation.value?.tool_steps ?? [], props.canAccess));
+
+function goToResult(id: string) {
+    const link = links.value.get(id);
+    if (!link) return;
+    visible.value = false;
+    emit("navigate", link.to);
+}
+
+// 建议仅写入输入框。已输入文字时保留原稿，方便老师补充条件后再发送。
+function prepare(prompt: string) {
+    if (!draft.value.trim() || starters.value.some(item => item.prompt === draft.value)) draft.value = prompt;
+    inputRef.value?.focus();
+}
+
+function openDraft(text: string) {
+    if (!scopeReady.value || draft.value.trim() || text.length > 1000) return false;
+    draft.value = text;
+    historyVisible.value = false;
+    visible.value = true;
+    return true;
+}
+defineExpose({ openDraft });
 const actionStateLabels: Record<AgentAction["status"], string> = {
     pending: "待确认", succeeded: "已完成", rejected: "已取消", expired: "已过期",
 };
@@ -290,7 +330,7 @@ function actionLabel(action: AgentAction): string {
 }
 
 function canConfirm(action: AgentAction): boolean {
-    return props.canWrite && scopeReady.value && action.status === "pending" && !isExpired(action)
+    return props.canWrite && !isHistorical.value && scopeReady.value && action.status === "pending" && !isExpired(action)
         && !loading.value && !responding.value && !sending.value && !actionBusyId.value;
 }
 
@@ -393,7 +433,7 @@ function handleOpened() {
 }
 
 function handleClosed() {
-    launcherRef.value?.focus({ preventScroll: true });
+    launcherRef.value?.focus();
 }
 
 watch(visible, (open) => {
@@ -429,44 +469,6 @@ onBeforeUnmount(() => window.clearInterval(expiryTimer));
 </script>
 
 <style scoped>
-.agent-launcher {
-    position: fixed;
-    z-index: 1799;
-    right: 28px;
-    bottom: 28px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 64px;
-    height: 64px;
-    padding: 0;
-    border: 1px solid var(--ta-line);
-    border-radius: var(--ta-radius-large);
-    color: var(--ta-text);
-    background: var(--ta-surface-solid);
-    box-shadow: var(--ta-shadow-1);
-    cursor: pointer;
-    transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), opacity 160ms ease;
-}
-.agent-launcher__label {
-    position: absolute;
-    bottom: -7px;
-    padding: 1px 8px;
-    border: 1px solid var(--ta-line);
-    border-radius: 8px;
-    background: var(--ta-surface-solid);
-    color: var(--ta-blue);
-    font-size: 10px;
-    font-weight: 650;
-    line-height: 1.5;
-}
-.agent-launcher.is-open {
-    opacity: 0;
-    pointer-events: none;
-}
-.agent-launcher:active {
-    transform: scale(0.97);
-}
 :global(.agent-panel-layer) {
     --el-transition-duration: 280ms;
     background: transparent;
@@ -525,13 +527,6 @@ onBeforeUnmount(() => window.clearInterval(expiryTimer));
     align-items: center;
     gap: 11px;
     min-width: 0;
-}
-.agent-avatar {
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-    width: 48px;
-    height: 48px;
 }
 .agent-header__title {
     flex: 1;
@@ -674,6 +669,20 @@ onBeforeUnmount(() => window.clearInterval(expiryTimer));
     color: var(--ta-red);
     font-size: 12px;
 }
+.agent-jump {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    min-height: 40px;
+    gap: 6px;
+    padding: 6px 12px;
+    color: var(--ta-blue);
+    background: var(--ta-blue-soft);
+    border: 0;
+    border-radius: 10px;
+    cursor: pointer;
+}
+.agent-jump svg { width: 14px; }
 .agent-message__duration {
     margin: 10px 0 0;
     color: var(--ta-text-tertiary);
@@ -739,43 +748,37 @@ onBeforeUnmount(() => window.clearInterval(expiryTimer));
     scrollbar-color: #d8d8dc transparent;
 }
 .agent-welcome {
-    padding: 12px 2px 6px;
+    padding: 4px 2px;
 }
-.agent-welcome__mark {
-    display: grid;
-    place-items: center;
-    width: 76px;
-    height: 76px;
-    margin-bottom: 16px;
-}
-.agent-eyebrow {
-    color: var(--ta-text-tertiary);
-    font-size: 12px;
+.agent-welcome__intro {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 20px;
 }
 .agent-welcome h3 {
-    margin: 10px 0 12px;
-    font-size: 28px;
-    line-height: 1.45;
+    margin: 0 0 4px;
+    font-size: 23px;
+    line-height: 1.4;
     font-weight: 650;
-    letter-spacing: -0.04em;
+    letter-spacing: -0.03em;
     color: var(--ta-text);
 }
-.agent-welcome > p {
+.agent-welcome p {
     margin: 0;
     font-size: 13px;
-    line-height: 1.85;
+    line-height: 1.7;
     color: var(--ta-text-secondary);
 }
 .agent-starters {
     display: grid;
     gap: 10px;
-    margin-top: 28px;
 }
 .agent-starter {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 14px 12px;
+    padding: 12px;
     border: 1px solid var(--ta-line);
     border-radius: var(--ta-radius-large);
     text-align: left;
@@ -1203,9 +1206,6 @@ onBeforeUnmount(() => window.clearInterval(expiryTimer));
     }
 }
 @media (hover: hover) and (pointer: fine) {
-    .agent-launcher:hover {
-        transform: translateY(-2px);
-    }
     .agent-icon-button:not(:disabled):hover {
         background: var(--ta-surface-muted);
         color: var(--ta-text);
@@ -1220,16 +1220,6 @@ onBeforeUnmount(() => window.clearInterval(expiryTimer));
     }
     .agent-primary-button:not(:disabled):hover, .agent-send-button:not(:disabled):hover {
         background: var(--ta-blue-hover);
-    }
-}
-@media (max-width: 920px) {
-    .agent-launcher {
-        right: 20px;
-        bottom: calc(92px + env(safe-area-inset-bottom));
-        width: 60px;
-        height: 60px;
-        padding: 0;
-        border-radius: var(--ta-radius-large);
     }
 }
 @media (max-width: 520px) {
@@ -1273,18 +1263,27 @@ onBeforeUnmount(() => window.clearInterval(expiryTimer));
     .agent-welcome {
         padding-top: 0;
     }
-    .agent-welcome__mark {
-        margin-bottom: 15px;
+    .agent-welcome__intro {
+        gap: 12px;
+        margin-bottom: 16px;
     }
     .agent-welcome h3 {
-        font-size: 25px;
-    }
-    .agent-starters {
-        margin-top: 20px;
+        font-size: clamp(18px, 5.4vw, 22px);
     }
     .agent-composer textarea {
         font-size: 16px;
     }
+}
+@media (max-height: 760px) {
+    .agent-welcome { padding-block: 0; }
+    .agent-welcome__intro { margin-bottom: 12px; }
+    .agent-starters { gap: 8px; }
+    .agent-starter { padding-block: 9px; }
+}
+@media (max-height: 700px) {
+    .agent-conversation { padding-block: 12px; }
+    .agent-starter { padding: 7px 10px; }
+    .agent-starter small { margin-top: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
     :global(.el-drawer.agent-panel) {
@@ -1294,10 +1293,10 @@ onBeforeUnmount(() => window.clearInterval(expiryTimer));
         transform: none;
         opacity: 0;
     }
-    .agent-launcher, .agent-send-button {
+    .agent-send-button {
         transition: background-color 120ms ease;
     }
-    .agent-launcher:hover, .agent-launcher:active, .agent-send-button:active {
+    .agent-send-button:active {
         transform: none;
     }
     .agent-thinking > svg, .agent-loading > svg, .agent-busy-icon {

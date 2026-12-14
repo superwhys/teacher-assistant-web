@@ -6,7 +6,8 @@
             <div class="stage-timer__current" role="status">
                 <span>{{ completed ? "全部阶段已完成" : `第 ${stageIndex + 1} / ${stages.length} 阶段` }}</span>
                 <h2>{{ stages[stageIndex]?.name }}</h2>
-                <strong class="stage-timer__clock">{{ displayTime }}</strong>
+                <strong class="stage-timer__clock" :class="{ ending: displayTime.startsWith('00:') && Number(displayTime.slice(3)) <= 10 }">{{ displayTime }}</strong>
+                <span v-if="stages[stageIndex + 1]" class="next-stage">下一阶段　{{ stages[stageIndex + 1]?.name }}</span>
             </div>
             <div class="stage-timer__progress">
                 <div>
@@ -29,10 +30,10 @@
                         <input v-model.number="stage.duration" type="number" min="1" max="999" step="1"
                             :disabled="!canWrite || (!editable)" inputmode="numeric" />
                     </label>
-                    <select v-model="stage.unit" :disabled="!canWrite || (!editable)" :aria-label="`第 ${index + 1} 阶段时长单位`">
-                        <option value="minute">分钟</option>
-                        <option value="second">秒</option>
-                    </select>
+                    <el-select v-model="stage.unit" :disabled="!canWrite || !editable" :aria-label="`第 ${index + 1} 阶段时长单位`">
+                        <el-option label="分钟" value="minute" />
+                        <el-option label="秒" value="second" />
+                    </el-select>
                     <button type="button" class="stage-timer__remove" :disabled="!canWrite || (!editable || draftStages.length === 1)"
                         :aria-label="`删除第 ${index + 1} 阶段`" @click="draftStages.splice(index, 1)">删除</button>
                 </li>
@@ -115,6 +116,8 @@ function reset(): void {
 </script>
 
 <style scoped>
+.stage-timer__clock.ending { color:var(--ta-orange); }
+.next-stage { display:block; color:var(--ta-text-secondary); font-size:16px; }
 .stage-timer {
     width: 100%;
     display: grid;
@@ -174,7 +177,7 @@ function reset(): void {
 
 .stage-timer__stages li {
     display: grid;
-    grid-template-columns: 28px minmax(0, 1fr) 76px 72px 44px;
+    grid-template-columns: 28px minmax(0, 1fr) 76px max-content 44px;
     align-items: center;
     gap: 8px;
     padding: 10px;
@@ -196,7 +199,10 @@ function reset(): void {
     font-weight: 700;
 }
 
-.stage-timer input, .stage-timer select {
+.stage-timer .el-select { width:80px; }
+.stage-timer :deep(.el-select__wrapper) { min-height:38px; }
+
+.stage-timer input {
     width: 100%;
     min-width: 0;
     height: 38px;
@@ -209,7 +215,7 @@ function reset(): void {
     font: inherit;
 }
 
-.stage-timer input:disabled, .stage-timer select:disabled {
+.stage-timer input:disabled {
     color: var(--ta-text-secondary);
     background: transparent;
     opacity: 1;
@@ -257,13 +263,16 @@ function reset(): void {
 
 @media (max-width: 520px) {
     .stage-timer__stages li {
-        grid-template-columns: 24px minmax(0, 1fr) 68px 62px;
+        grid-template-columns: 24px minmax(0, 1fr) max-content;
         gap: 6px;
     }
 
+    .stage-timer__number {
+        grid-row: span 2;
+    }
+
     .stage-timer__remove {
-        grid-column: 2 / -1;
-        justify-self: end;
+        grid-area: 1 / 3;
     }
 
     .stage-timer__current h2 {

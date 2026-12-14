@@ -1,7 +1,7 @@
 import { get, post, postBlob, put, del } from '@/api/api'
 import type { ApiResponse } from '@/types/api'
 import type {
-    ApplyPointsReq,
+    ApplyPointsReq, BatchPointsReq, BatchPointsResult,
     CreateRuleGroupReq,
     CreateRuleReq,
     ExportPointsRecordsPreviewReq,
@@ -23,6 +23,12 @@ import type {
 export const pointsApi = {
     applyRule(data: ApplyPointsReq): Promise<ApiResponse<Wallet>> {
         return post<Wallet>('/points/rule/apply', data)
+    },
+    applyRuleBatch(data: BatchPointsReq) {
+        return post<BatchPointsResult>('/points/rule/apply/batch', data)
+    },
+    undoBatch(operationId: number, classId: number, semesterId: number) {
+        return post<BatchPointsResult>(`/points/rule/apply/batch/${operationId}/undo`, { class_id: classId, semester_id: semesterId })
     },
     undoApply(applyId: number): Promise<ApiResponse<Wallet>> {
         return post<Wallet>(`/points/rule/apply/undo/${applyId}`)

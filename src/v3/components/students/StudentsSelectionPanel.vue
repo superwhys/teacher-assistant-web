@@ -40,6 +40,10 @@
                     </div>
                 </div>
 
+                <button v-if="canViewPortfolio" type="button" class="ghost-button" @click="emit('portfolio')">
+                    查看学生档案 <i-ep-arrow-right aria-hidden="true" />
+                </button>
+
                 <section class="points-actions-card">
                     <div class="points-actions-card__head">
                         <span>积分操作</span>
@@ -150,6 +154,7 @@ const { canWrite, canPrepare } = useBusinessAccess()
 
 /** 定义学生选择面板属性结构。 */
 interface StudentsSelectionPanelProps {
+    canViewPortfolio?: boolean
     classId: number | null
     isArchivedSemester?: boolean
     pointsApplying?: boolean
@@ -161,6 +166,7 @@ interface StudentsSelectionPanelProps {
 
 /** 定义学生选择面板事件结构。 */
 interface StudentsSelectionPanelEmits {
+    (event: "portfolio"): void
     (event: "clear-selected-students"): void
     (event: "locate-student", studentId: number): void
     (event: "open-points", payload: { tab: "plus" | "minus" }): void

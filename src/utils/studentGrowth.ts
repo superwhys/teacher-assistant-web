@@ -1,3 +1,4 @@
+import { getStartOfWeek } from './date'
 import type { GrowthRule } from '@/types/studentGrowth'
 
 export interface GrowthPeriod { from: string; to: string }
@@ -22,10 +23,10 @@ export function previousGrowthPeriod(preset: 'week' | 'month', now = new Date())
             to: new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 0)).toISOString().slice(0, 10),
         }
     }
-    const monday = today.getTime() - ((today.getUTCDay() + 6) % 7) * DAY
+    const monday = getStartOfWeek(now).getTime()
     return {
-        from: new Date(monday - 7 * DAY).toISOString().slice(0, 10),
-        to: new Date(monday - DAY).toISOString().slice(0, 10),
+        from: shanghaiToday(new Date(monday - 7 * DAY)),
+        to: shanghaiToday(new Date(monday - DAY)),
     }
 }
 

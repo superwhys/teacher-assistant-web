@@ -9,6 +9,7 @@ export type DashboardSummaryMetric = {
  * 仪表盘统计查询参数
  */
 export type DashboardStatisticsQuery = {
+    semester_id?: number
     class_id: number
 }
 

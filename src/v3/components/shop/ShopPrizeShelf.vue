@@ -2,21 +2,21 @@
     <section class="shop-prize-shelf">
         <div class="panel-head">
             <div>
-                <span class="panel-head__eyebrow">商品列表</span>
-                <h3>课堂奖品卡片</h3>
+                <h3>{{ manage ? '管理奖品' : '选择奖品' }}</h3>
             </div>
             <span class="panel-head__meta">共 {{ items.length }} 个奖品</span>
         </div>
 
         <div v-if="items.length > 0" class="shop-prize-shelf__grid">
             <ShopPrizeCard v-for="item in items" :key="item.id ?? item.name" :item="item" :can-exchange="canExchange"
+                :manage="manage" :balance="balance" :count="counts[item.id || 0]" :redeemed="redeemed === item.id" :highlighted="highlighted === item.id"
                 @delete="emit('delete', $event)" @edit="emit('edit', $event)" @exchange="emit('exchange', $event)" />
         </div>
 
         <div v-else class="shop-prize-shelf__empty">
             <i-ep-goods-filled class="shop-prize-shelf__empty-icon" />
-            <strong>当前还没有上架奖品</strong>
-            <p>可以通过“新增奖品”手动创建，也可以使用 Excel 一次性导入。</p>
+            <strong>{{ filtered ? '没有符合筛选条件的奖品' : '当前还没有上架奖品' }}</strong>
+            <p v-if="!filtered">请到奖品管理中添加或导入奖品。</p>
         </div>
     </section>
 </template>
@@ -29,6 +29,12 @@ defineOptions({ name: "ShopPrizeShelf" })
 
 /** 定义商城奖品货架属性。 */
 interface ShopPrizeShelfProps {
+    manage: boolean
+    balance?: number
+    counts: Record<number,number>
+    redeemed?: number
+    highlighted?: number
+    filtered: boolean
     canExchange: boolean
     items: Prize[]
 }
@@ -141,17 +147,8 @@ const emit = defineEmits<{
 }
 
 @media (max-width: 660px) {
-    .shop-prize-shelf {
-        padding: 16px;
-    }
-
-    .panel-head {
-        align-items: stretch;
-        flex-direction: column;
-    }
-
-    .shop-prize-shelf__grid {
-        grid-template-columns: 1fr;
-    }
+    .shop-prize-shelf { padding:10px; }
+    .panel-head { align-items:center; }
+    .shop-prize-shelf__grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap:8px; }
 }
 </style>

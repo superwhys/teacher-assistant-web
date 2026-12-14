@@ -1,19 +1,29 @@
 <template>
     <section class="tools-lottery-display-panel">
-        <div class="display-stage" :class="{ 'is-selected': isSelected, 'is-rolling': isRolling }">
+        <div class="display-stage" :class="{ 'with-wheel': displayStyle === 'wheel' && segments.length, 'is-selected': isSelected, 'is-rolling': isRolling }">
             <span class="display-stage__badge">{{ statusLabel }}</span>
-            <div class="display-stage__icon" :class="{ 'is-hidden': Boolean(currentName) }">
-                <i-ep-trophy />
-            </div>
-            <div class="display-name" :class="{ 'is-placeholder': !currentName }">
-                {{ currentName || "准备就绪" }}
-            </div>
-            <p class="display-meta">{{ statusMeta }}</p>
-            <transition name="celebrate">
-                <div v-if="isSelected" class="selected-overlay">
-                    <div class="celebrate-icon">🎉</div>
+            <div v-if="displayStyle === 'wheel' && segments.length" class="wheel-wrap" aria-hidden="true">
+                <div ref="wheel" class="wheel" :style="{ background: wheelBackground, transform: 'rotate(' + angle + 'deg)' }">
+                    <template v-for="slice in slices" :key="slice.start">
+                        <span v-if="slice.end - slice.start >= 30" :style="{ transform: 'rotate(' + slice.mid + 'deg)' }">{{ slice.name }}</span>
+                    </template>
                 </div>
-            </transition>
+                <span class="wheel-arrow"></span>
+                <i-ep-trophy class="wheel-center" />
+            </div>
+            <div v-else-if="!currentName" class="display-stage__icon"><i-ep-trophy /></div>
+            <div class="display-result">
+                <div :key="revision" class="display-name" :class="{ 'is-placeholder': !currentName, revealed: isSelected, 'is-wheel': displayStyle === 'wheel' }">
+                    {{ winners.length > 1 ? winners.length + ' 份奖励' : currentName || "准备就绪" }}
+                </div>
+                <div v-if="winners[0]?.studentName" class="winner-list" aria-live="polite">
+                    <div v-for="winner in winners" :key="winner.studentId">
+                        <strong>{{ winner.studentName }}</strong>
+                        <span>{{ winner.prizeName }}</span>
+                    </div>
+                </div>
+                <p class="display-meta">{{ statusMeta }}</p>
+            </div>
         </div>
 
         <div class="display-actions">
@@ -23,7 +33,7 @@
             </button>
             <button type="button" class="ghost-button" :disabled="!canWrite || (!hasClass || isRolling || enabledPrizeCount === 0 || saving || loading)"
                 @click="canWrite && emit('drawOnce')">
-                抽取 1 次
+                {{ drawCount ? "为 " + drawCount + " 人抽奖" : "抽取 1 次" }}
             </button>
         </div>
     </section>
@@ -31,7 +41,7 @@
 
 <script setup lang="ts">
 import { useBusinessAccess } from "@/composables/useBusinessAccess";
-import { computed } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 const { canWrite } = useBusinessAccess()
 
@@ -39,6 +49,11 @@ defineOptions({ name: "ToolsLotteryDisplayPanel" })
 
 /** 定义抽奖展示面板属性。 */
 interface ToolsLotteryDisplayPanelProps {
+    displayStyle?: 'cards' | 'wheel'
+    segments?: { name: string; weight: number }[]
+    winners?: { studentName?: string; studentId?: number; prizeName: string }[]
+    drawCount?: number
+    revision?: number
     currentName: string
     currentPoolName: string
     enabledPrizeCount: number
@@ -50,7 +65,48 @@ interface ToolsLotteryDisplayPanelProps {
     currentClassName: string
 }
 
-const props = defineProps<ToolsLotteryDisplayPanelProps>()
+const props = withDefaults(defineProps<ToolsLotteryDisplayPanelProps>(), {
+    displayStyle: 'cards', winners: () => [], segments: () => [], drawCount: 0, revision: 0,
+})
+const wheel = ref<HTMLElement>()
+let spin: Animation | undefined
+const angle = ref(0)
+const slices = computed(() => {
+    const total = props.segments.reduce((sum, item) => sum + item.weight, 0)
+    let edge = 0
+    return props.segments.map(item => {
+        const start = edge
+        edge += item.weight * 360 / total
+        return { name: item.name, start, end: edge, mid: (edge + start) / 2 }
+    })
+})
+const wheelBackground = computed(() => {
+    const colors = ['var(--ta-blue-soft)', 'var(--ta-orange-soft)', 'var(--ta-purple-soft)', 'var(--ta-red-soft)']
+    return 'conic-gradient(' + slices.value.map((s,i) => colors[i % colors.length] + ' ' + s.start + 'deg ' + s.end + 'deg').join(',') + ')'
+})
+
+watch(() => [props.isRolling, props.revision, props.displayStyle] as const, () => {
+    const element = wheel.value
+    if (!element) return
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const transform = getComputedStyle(element).transform
+    const matrix = new DOMMatrix(transform === 'none' ? undefined : transform)
+    const start = Math.atan2(matrix.b, matrix.a) * 180 / Math.PI
+    spin?.cancel()
+    if (props.isRolling && !reduce) {
+        spin = element.animate([{ transform: 'rotate(' + start + 'deg)' }, { transform: 'rotate(' + (start + 360) + 'deg)' }], { duration: 1100, iterations: Infinity })
+    } else if (!props.isRolling && props.winners.length) {
+        const target = -(slices.value.find(s => s.name === props.winners[0]?.prizeName)?.mid ?? 0)
+        angle.value = target
+        if (!reduce) {
+            const end = start + ((target - start + 720) % 360) + 360
+            spin = element.animate([{ transform: 'rotate(' + start + 'deg)' }, { transform: 'rotate(' + end + 'deg)' }], {
+                duration: 1250, easing: 'cubic-bezier(.18,.72,.25,1)',
+            })
+        }
+    }
+}, { flush: 'post' })
+onBeforeUnmount(() => spin?.cancel())
 
 const emit = defineEmits<{
     (e: "toggleRolling"): void
@@ -97,7 +153,8 @@ const statusMeta = computed<string>(() => {
     min-height: 430px;
     padding: 20px;
     display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
+    container-type: inline-size;
+    grid-template-rows: minmax(320px, 1fr) auto;
     gap: 14px;
     border: 1px solid var(--ta-line);
     border-radius: var(--ta-radius-large);
@@ -108,11 +165,12 @@ const statusMeta = computed<string>(() => {
 .display-stage {
     position: relative;
     min-height: 320px;
-    padding: 24px;
-    overflow: hidden;
+    min-width: 0;
+    padding: 44px 18px 20px;
+    overflow: auto;
     display: flex;
     align-items: center;
-    justify-content: center;
+    justify-content: safe center;
     flex-direction: column;
     border-radius: var(--ta-radius-large);
     background: var(--ta-surface-muted);
@@ -181,17 +239,40 @@ const statusMeta = computed<string>(() => {
     font-size: 14px;
 }
 
-.selected-overlay {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    pointer-events: none;
+.display-result { min-width:0; width:100%; flex:none; overflow-wrap:anywhere; }
+.winner-list { display:flex; margin-top:14px; gap:8px; flex-wrap:wrap; justify-content:center; max-height:200px; overflow:auto; width:100%; }
+.winner-list div { min-width:0; display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:10px 15px; background:var(--ta-surface-solid); color:var(--ta-text); border-radius:10px; }
+.winner-list span { color:var(--ta-blue); }
+.wheel-wrap { width:min(230px,70%); aspect-ratio:1; flex:none; position:relative; margin-top:26px; }
+.wheel { position:absolute; inset:0; border-radius:50%; border:4px solid var(--ta-line-strong); }
+.wheel span { position:absolute; bottom:50%; left:34%; width:32%; height:45%; transform-origin:bottom center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:600; color:var(--ta-text); }
+.wheel-arrow { position:absolute; top:-9px; left:calc(50% - 10px); border:10px solid transparent; border-top:24px solid var(--ta-blue); }
+.wheel-center { position:absolute; left:40%; top:40%; width:20%; height:20%; padding:4%; border-radius:50%; color:var(--ta-blue); background:var(--ta-surface-solid); }
+.display-name.is-wheel { font-size:clamp(22px,3vw,42px); margin-top:12px; }
+.display-name.revealed { color:var(--ta-blue); }
+@media(prefers-reduced-motion:no-preference) {
+    .display-name.revealed:not(.is-wheel) { animation:card-reveal 360ms cubic-bezier(.23,1,.32,1); }
+    @keyframes card-reveal { from { transform:perspective(550px) rotateY(-55deg) scale(.9); opacity:.35; } }
 }
-
-.celebrate-icon {
-    font-size: 73px;
+@container (min-width: 510px) {
+    .display-stage.with-wheel {
+        display:grid;
+        grid-template-columns:minmax(0, 1.08fr) minmax(0, 1fr);
+        gap:20px;
+    }
+    .with-wheel .wheel-wrap { width:min(100%, 36vh, 345px); margin:0 auto; }
+    .with-wheel .display-name { margin-top:0; }
+    .with-wheel .winner-list { max-height:clamp(104px, 24vh, 260px); }
 }
+:global(html.ta-projecting .tools-lottery-display-panel .wheel-wrap) { width:min(44vh, 40vw, 100%); }
+:global(html.ta-projecting #app .tools-lottery-display-panel .display-actions button) { min-height:52px; font-size:18px; padding-inline:24px; }
+:global(html.ta-projecting .tools-lottery-display-panel .wheel span) { font-size:clamp(12px,1.4vw,21px); }
+:global(html.ta-projecting .tools-lottery-display-panel .winner-list) { max-height:37vh; }
+@media (max-width:660px) {
+    :global(html.ta-projecting .tools-lottery-display-panel .wheel-wrap) { width:min(33vh, 63vw, 100%); }
+    :global(html.ta-projecting #app .tools-lottery-display-panel .display-actions button) { font-size:16px; padding-inline:8px; }
+}
+:global(.ta-projecting .winner-list) { font-size:clamp(20px,2vw,38px); }
 
 .display-actions {
     display: flex;
@@ -238,8 +319,19 @@ const statusMeta = computed<string>(() => {
 
     .display-stage {
         min-height: 260px;
+        padding:32px 10px 16px;
     }
 
+    .display-actions {
+        position:sticky;
+        bottom:calc(84px + env(safe-area-inset-bottom));
+        z-index:2;
+        padding:5px;
+        border-radius:10px;
+        background:var(--ta-surface-solid);
+        box-shadow:var(--ta-shadow-2);
+    }
+    :global(html.ta-projecting .tools-lottery-display-panel .display-actions) { bottom:8px; }
     .display-actions button {
         flex: 1 1 0;
         min-width: 0;

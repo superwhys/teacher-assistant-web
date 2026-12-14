@@ -1,3 +1,4 @@
+import { requestId as newRequestId } from '@/utils/requestId'
 import { computed, nextTick, onScopeDispose, ref, watch } from "vue";
 import { agentApi } from "@/api/agent";
 import { isApiRequestError } from "@/types/api";
@@ -383,7 +384,7 @@ export function useAgentChat(scope: () => AgentScope, onActionSucceeded: (action
                 return false;
             }
             if (!pendingSend) {
-                pendingSend = { message, requestId: crypto.randomUUID(), knownMessageIds: new Set(conversation.value.messages.map((item) => item.id)) };
+                pendingSend = { message, requestId: newRequestId(), knownMessageIds: new Set(conversation.value.messages.map((item) => item.id)) };
                 conversation.value.messages.push({
                     id: `request:${pendingSend.requestId}`, run_id: "", role: "user", content: message, created_at: new Date().toISOString()
                 });

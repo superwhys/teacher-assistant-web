@@ -51,6 +51,8 @@ interface DialogState {
     generateInterpretation: () => Promise<void>
     useGeneratedInterpretation: () => void
     saveSnapshot: () => Promise<void>
+    pendingNavigation: (()=>void) | null
+    continueNavigation: (saveChanges: boolean) => Promise<void>
     applyPeriod: () => Promise<void>
     openSaved: (id: number) => Promise<void>
     selectPreset: (value: 'week' | 'month' | 'custom') => Promise<void>
@@ -304,6 +306,23 @@ describe('growth interpretation text in the report dialog', () => {
         expect(state.hasDraftChanges).toBe(false)
         expect(original.teacher_note).toBe('原先保存的寄语')
         expect(original.interpretation).toBe('原解读')
+    })
+
+    it('keeps a teacher draft until explicit discard or successful save', async () => {
+        const state = await mountDialog()
+        state.interpretation = '继续保留的修改'
+        await state.openSaved(11)
+        expect(api.getSavedReport).not.toHaveBeenCalled()
+        expect(state.pendingNavigation).toBeTruthy()
+        api.saveReport.mockRejectedValueOnce(new Error('offline'))
+        await state.continueNavigation(true)
+        expect(state.interpretation).toBe('继续保留的修改')
+        expect(api.getSavedReport).not.toHaveBeenCalled()
+        api.getSavedReport.mockResolvedValueOnce(response(growthReportFixture({id:11})))
+        await state.openSaved(11)
+        await state.continueNavigation(false)
+        await settle()
+        expect(state.report?.id).toBe(11)
     })
 
     it('clears completed task state safely when switching the report period', async () => {

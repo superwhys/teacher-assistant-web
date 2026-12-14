@@ -35,7 +35,8 @@ export function editionRequestMessage(profile: UserProfile | null, method: strin
     if ((method === 'POST' && studentGroupWrites.has(path))
         || (method === 'DELETE' && /^\/student\/group\/[^/]+$/.test(path))) return PRO_GROUPING_MESSAGE
     if (hasCommonSubscription(profile)) {
-        if (/^\/(mall|lottery|dashboard)\//.test(path)
+        if (/^\/student\/[^/]+\/(portfolio|observations)(\/|$)/.test(path) || /^\/class\/[^/]+\/(board|collection-summary)$/.test(path)
+            || /^\/(mall|lottery|dashboard)\//.test(path)
             || /^\/class\/[^/]+\/collection-tasks(?:\/|$)/.test(path)) return '普通版不包含此功能。'
         if (path.startsWith('/points/ranking/')) return '普通版不包含积分排行榜。'
     }
@@ -147,7 +148,9 @@ export function allowsEntitlementRequest(profile: UserProfile | null, method: st
     if (method !== 'GET') return false
     return new Set([
         '/points/rule/group/list', '/points/rule/apply/list', '/points/ranking/class', '/points/ranking/rule',
-        '/mall/prizes/list', '/mall/prizes/records', '/lottery/pools/list', '/lottery/records/list', '/dashboard/statistics',
+        '/mall/prizes/list', '/mall/prizes/records', '/lottery/pools/list', '/lottery/records/list', '/dashboard/statistics', '/dashboard/activity',
     ]).has(path) || /^\/lottery\/pools\/[^/]+$/.test(path)
-        || ((state === 'trial_expired' || state === 'paid_expired') && /^\/class\/\d+\/collection-tasks(?:\/\d+)?$/.test(path))
+        || ((state === 'trial_expired' || state === 'paid_expired') && (
+            /^\/class\/\d+\/(?:collection-tasks(?:\/\d+)?|board|collection-summary)$/.test(path) ||
+            /^\/student\/\d+\/(?:portfolio|observations)$/.test(path)))
 }

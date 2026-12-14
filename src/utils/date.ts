@@ -18,29 +18,22 @@ export function formatChineseDateWithWeek(date: Date): string {
     return `${year}年${month}月${day}日${week}`
 }
 
+const BEIJING_OFFSET = 8 * 60 * 60 * 1000
+
 export function formatChineseDateTime(date: Date): string {
-    const year = date.getFullYear()
-    const month = date.getMonth() + 1
-    const day = date.getDate()
-    const twoDigits = (n: number) => n.toString().padStart(2, '0')
-    const hours = twoDigits(date.getHours())
-    const minutes = twoDigits(date.getMinutes())
-    const seconds = twoDigits(date.getSeconds())
-    return `${year}-${twoDigits(month)}-${twoDigits(day)} ${hours}:${minutes}:${seconds}`
+    if (!Number.isFinite(date.getTime())) return ''
+    return new Date(date.getTime() + BEIJING_OFFSET).toISOString().slice(0, 19).replace('T', ' ')
 }
 
+// 课表周以北京时间周一零点起算，使用 UTC 日期运算避开设备时区和夏令时。
 export function getStartOfWeek(date: Date): Date {
-    const d = new Date(date)
-    const day = d.getDay()
-    const diff = d.getDate() - day + (day === 0 ? -6 : 1) // adjust when day is sunday
-    d.setDate(diff)
-    d.setHours(0, 0, 0, 0)
-    return d
+    const d = new Date(date.getTime() + BEIJING_OFFSET)
+    d.setUTCHours(0, 0, 0, 0)
+    d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7)
+    return new Date(d.getTime() - BEIJING_OFFSET)
 }
 
 export function getStartOfMonth(date: Date): Date {
-    const d = new Date(date)
-    d.setDate(1)
-    d.setHours(0, 0, 0, 0)
-    return d
+    const d = new Date(date.getTime() + BEIJING_OFFSET)
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - BEIJING_OFFSET)
 }

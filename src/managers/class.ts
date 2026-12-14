@@ -20,8 +20,8 @@ export const classManager = {
     async nextSemester(classId: number, data: NextSemesterReq): Promise<void> {
         await classApi.nextSemester(classId, data)
     },
-    async listSemesters(classId: number): Promise<SemesterDTO[]> {
-        const resp = await classApi.listSemesters(classId)
+    async listSemesters(classId: number, signal?: AbortSignal): Promise<SemesterDTO[]> {
+        const resp = await classApi.listSemesters(classId, signal)
         return resp.data?.semesters ?? []
     },
     async updateSemester(classId: number, data: UpdateSemesterReq): Promise<void> {

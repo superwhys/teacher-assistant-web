@@ -1,3 +1,4 @@
+import { requestId as newRequestId } from '@/utils/requestId'
 import { computed, onScopeDispose, shallowReadonly, shallowRef, watch } from 'vue'
 import { studentGrowthApi } from '@/api/studentGrowth'
 import { ApiRequestError } from '@/types/api'
@@ -149,7 +150,7 @@ export function useGrowthInterpretationTask(getReport: () => GrowthReport | null
         task.value = null
         let succeeded = false
         try {
-            if (!clientRequestId) clientRequestId = crypto.randomUUID()
+            if (!clientRequestId) clientRequestId = newRequestId()
             storeRequestId(key, clientRequestId)
             const response = await studentGrowthApi.createInterpretationTask(report.student_id, {
                 semester_id: report.semester_id, from: report.from, to: report.to,

@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
     addMembers: vi.fn(), removeMembers: vi.fn(), warning: vi.fn(),
     success: vi.fn(),
     error: vi.fn(),
-    applyRuleBatch: vi.fn(),
+    applyRuleBatch: vi.fn(), undoBatch: vi.fn(),
     bumpDataVersion: vi.fn(),
     cache: {} as {
         classId: number
@@ -34,7 +34,7 @@ vi.mock('@/managers/student', () => ({ studentManager: {
     update: mocks.update, delete: mocks.delete, deleteGroup: mocks.deleteGroup,
     addStudentsToGroup: mocks.addMembers, removeStudentsFromGroup: mocks.removeMembers,
 } }))
-vi.mock('@/managers/points', () => ({ pointsManager: { applyRuleBatch: mocks.applyRuleBatch } }))
+vi.mock('@/managers/points', () => ({ pointsManager: { applyRuleBatch: mocks.applyRuleBatch, undoBatch: mocks.undoBatch } }))
 const businessSession = reactive({ canAccess: () => true, canWrite: true, canPrepare: true, canImportExport: true,
     supportsStudentGroups: true, canManageGroups: true, canViewGrowthReports: true, groupingDisabledReason: '学生分组仅限 Pro 版，普通版提供基础学生名单。',
     entitlementMessage: '试用已到期，仅可查看' })
@@ -63,11 +63,19 @@ vi.mock('@/v3/components/students/StudentsRandomGroupDialog.vue', () => ({ defau
 vi.mock('@/v3/components/students/StudentsSelectionPanel.vue', () => ({ default: { render: () => null } }))
 
 interface StudentsState {
+    keyword: string
+    selectedStudentIds: number[]
+    multiSelectEnabled: boolean
+    hiddenSelectionCount: number
+    toggleSelectAllStudents(): void
+    retryScore(): Promise<void>
+    undoScore(): Promise<void>
     reportStudent: { id: number, name: string } | null
     openGrowthReport: (student: { id: number, name: string }) => void
     pointsFeedback: { studentIds: number[], sign: 'plus' | 'minus' } | null
     loading: boolean
     students: StudentDTO[]
+    filteredStudents: { id: number; totalPoints: number }[]
     groups: StudentGroupDTO[]
     randomGroupVisible: boolean
     groupManageVisible: boolean
@@ -145,6 +153,7 @@ beforeEach(() => {
         profile: { id: 'teacher' },
         bumpDataVersion: mocks.bumpDataVersion,
     })
+    mocks.applyRuleBatch.mockResolvedValue({ operation_id: 34, wallets: [{ student_id: 1, available_points: 9, total_points: 15 }] })
     mocks.list.mockResolvedValue(initialStudents)
     mocks.listGroups.mockResolvedValue(initialGroups)
     mocks.applyRandomGroups.mockResolvedValue(savedGroups)
@@ -294,7 +303,7 @@ describe('StudentsView commercial access', () => {
         await state.handleSelectRule({ id: 3, name: '课堂发言', sign: 'plus', points: 2 }, 1)
         expect(mocks.create).toHaveBeenCalledWith(7, '丙', 1)
         expect(mocks.update).toHaveBeenCalled()
-        expect(mocks.applyRuleBatch).toHaveBeenCalledWith(7, 3, [1, 2], 1)
+        expect(mocks.applyRuleBatch).toHaveBeenCalledWith(expect.objectContaining({class_id:7, semester_id:70, rule_id:3, student_ids:[1,2], count:1}))
     })
 
     it('rechecks grouping access after member lookup before changing membership', async () => {
@@ -353,16 +362,32 @@ describe('StudentsView commercial access', () => {
 describe('StudentsView repeat points application', () => {
     const rule = { id: 3, name: '课堂发言', sign: 'plus' as const, points: 2 }
 
-    it('sends the count once and reports the multiplied score after refreshing', async () => {
+    it('sends one scoped request with the expected score and patches balances in place', async () => {
         const state = await mountStudents()
         state.selectorTargets = [1]
         state.selectorVisible = true
         await state.handleSelectRule(rule, 3)
-        expect(mocks.applyRuleBatch).toHaveBeenCalledExactlyOnceWith(7, 3, [1], 3)
+        expect(mocks.applyRuleBatch).toHaveBeenCalledExactlyOnceWith({class_id:7, semester_id:70, rule_id:3, student_ids:[1], count:3, expected_points:2, client_request_id:expect.any(String)})
+        expect(state.students[0]?.available_points).toBe(9)
+        expect(mocks.list).toHaveBeenCalledOnce()
         expect(mocks.success).toHaveBeenCalledWith('已为 1 名学生加 6 分')
-        expect(state.pointsFeedback).toEqual({ studentIds: [1], sign: 'plus' })
+        expect(state.pointsFeedback).toEqual({ studentIds: [1], sign: 'plus', delta: 6 })
         expect(state.selectorVisible).toBe(false)
         expect(state.pointsApplying).toBe(false)
+    })
+
+    it('keeps card positions stable after a score changes the order until an explicit refresh', async () => {
+        mocks.cache.getStudentsSort = () => 'points-desc'
+        mocks.list.mockResolvedValueOnce([{id: 1, name: '甲', total_points: 9}, {id: 2, name: '乙', total_points: 10}])
+        const state = await mountStudents()
+        expect(state.filteredStudents.map(item => item.id)).toEqual([2, 1])
+        state.selectorTargets = [1]
+        state.selectorVisible = true
+        await state.handleSelectRule(rule, 3)
+        expect(state.filteredStudents.map(item => item.totalPoints)).toEqual([10, 15])
+        mocks.list.mockResolvedValueOnce(state.students)
+        await state.loadStudentData()
+        expect(state.filteredStudents.map(item => item.id)).toEqual([1, 2])
     })
 
     it('blocks duplicate submissions and keeps the dialog open on failure', async () => {
@@ -375,7 +400,7 @@ describe('StudentsView repeat points application', () => {
         await state.handleSelectRule(rule, 3)
         expect(mocks.applyRuleBatch).toHaveBeenCalledOnce()
         expect(state.pointsApplying).toBe(true)
-        applying.reject(new ApiRequestError('积分不足'))
+        applying.reject(new ApiRequestError('积分不足', 400))
         await pending
         expect(state.selectorVisible).toBe(true)
         expect(state.pointsApplying).toBe(false)
@@ -383,17 +408,33 @@ describe('StudentsView repeat points application', () => {
         expect(mocks.error).not.toHaveBeenCalled()
     })
 
-    it('closes the completed operation even when the subsequent list refresh fails', async () => {
+    it('preserves offscreen selections and only toggles the filtered set', async () => {
+        const state = await mountStudents()
+        state.multiSelectEnabled = true
+        state.selectedStudentIds = [1, 2]
+        state.keyword = '甲'
+        await nextTick()
+        expect(state.selectedStudentIds).toEqual([1, 2])
+        expect(state.hiddenSelectionCount).toBe(1)
+        state.toggleSelectAllStudents()
+        expect(state.selectedStudentIds).toEqual([2])
+        state.keyword = ''
+        await nextTick()
+        expect(state.hiddenSelectionCount).toBe(0)
+    })
+
+    it('retries the same timed-out intent and undoes only its receipt', async () => {
         const state = await mountStudents()
         state.selectorTargets = [1]
-        state.selectorVisible = true
-        mocks.list.mockRejectedValueOnce(new Error('offline'))
+        mocks.applyRuleBatch.mockRejectedValueOnce(new TypeError('offline'))
         await state.handleSelectRule(rule, 3)
-        expect(state.selectorVisible).toBe(false)
-        expect(mocks.success).toHaveBeenCalledWith('已为 1 名学生加 6 分')
-        expect(state.pointsFeedback).toBeNull()
-        expect(mocks.error).toHaveBeenCalledWith('加载学生管理数据失败')
-        expect(mocks.applyRuleBatch).toHaveBeenCalledOnce()
+        expect(mocks.success).not.toHaveBeenCalled()
+        await state.retryScore()
+        expect(mocks.applyRuleBatch.mock.calls[1]).toEqual(mocks.applyRuleBatch.mock.calls[0])
+        mocks.undoBatch.mockResolvedValue({ operation_id: 34, wallets: [{ student_id: 1, available_points: 3, total_points: 9 }] })
+        await state.undoScore()
+        expect(mocks.undoBatch).toHaveBeenCalledExactlyOnceWith(34, 7, 70)
+        expect(state.students[0]?.available_points).toBe(3)
     })
 
     it('does not show feedback from an operation completed in another class', async () => {

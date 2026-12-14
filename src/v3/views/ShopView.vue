@@ -1,7 +1,7 @@
 <template>
     <div class="shop-view">
         <PageHeader eyebrow="REWARDS STORE" title="积分商城" description="管理课堂奖品，查看库存与兑换记录。" />
-        <ShopOverviewBanner :active-class-name="activeClassName" :active-semester-name="activeSemesterName"
+        <ShopOverviewBanner v-if="activeTab === 'manage'" :active-class-name="activeClassName" :active-semester-name="activeSemesterName"
             :can-mutate-shop="canMutateShop" :is-archived-semester="isArchivedSemester" :metric-items="overviewMetrics"
             :prize-count="prizes.length" @add-prize="openAddPrizeDialog" @open-import="openImportDialog"
             @view-records="handleViewRecords" />
@@ -14,26 +14,54 @@
         <section class="shop-view__tabs">
             <button type="button" class="shop-view__tab-button" :class="{ 'is-active': activeTab === 'overview' }"
                 @click="activeTab = 'overview'">
-                商品总览
+                兑换奖品
             </button>
+            <button type="button" class="shop-view__tab-button" :class="{ 'is-active': activeTab === 'manage' }"
+                @click="activeTab = 'manage'">奖品管理</button>
             <button type="button" class="shop-view__tab-button" :class="{ 'is-active': activeTab === 'records' }"
                 @click="activeTab = 'records'">
                 兑换记录
             </button>
         </section>
 
-        <div v-if="activeTab === 'overview'" key="overview" class="shop-view__content-grid">
-            <ShopPrizeShelf :items="prizes" :can-exchange="canMutateShop" @delete="requestDeletePrize"
+        <div v-if="hasActiveClass && activeTab !== 'manage'" class="exchange-filter">
+            <el-select v-model="customer" filterable clearable placeholder="选择学生查看可兑奖品" aria-label="兑换学生" @focus="ensureStudentsLoaded">
+                <el-option v-for="student in studentsForExchange" :key="student.id" :value="student.id"
+                    :label="student.name + ' · ' + student.availablePoints + ' 分'" />
+            </el-select>
+            <label v-if="activeTab === 'overview'"><input type="checkbox" v-model="affordable" :disabled="!customer" /> 只看可兑换</label>
+            <span v-if="activeTab === 'records' && customer">仅显示所选学生的兑换记录</span>
+        </div>
+        <div v-if="activeTab !== 'records'" class="exchange-filter">
+            <input v-model="search" type="search" placeholder="搜索奖品" aria-label="搜索奖品" />
+            <el-select v-model="category" class="prize-filter" aria-label="奖品分类" placement="bottom" :empty-values="[null, undefined]">
+                <el-option label="全部分类" value="" />
+                <el-option v-for="name in categories" :key="name" :value="name" :label="name" />
+            </el-select>
+            <el-select v-model="orderBy" class="prize-filter prize-sort" aria-label="奖品排序" placement="bottom-end">
+                <el-option label="默认排序" value="default" />
+                <el-option label="热门兑换" value="popular" />
+                <el-option label="积分从低到高" value="points" />
+                <el-option label="低库存优先" value="stock" />
+            </el-select>
+        </div>
+        <div v-if="highlightId && activeTab === 'overview'" class="shop-view__notice">
+            搜索定位到 {{ prizeIdMap[highlightId]?.name || '指定奖品' }} <button class="ghost-button" type="button" @click="highlightId = 0">全部奖品</button>
+        </div>
+        <p v-if="loadError" role="alert" class="shop-view__notice">{{ loadError }} <button type="button" class="ghost-button" @click="reloadShop">重试</button></p>
+        <div v-if="activeTab !== 'records'" key="overview" class="shop-view__content-grid">
+            <ShopPrizeShelf :items="filteredPrizes" :manage="activeTab === 'manage'" :balance="activeTab === 'overview' ? balance : undefined"
+                :counts="prizeCounts" :redeemed="recentExchange" :highlighted="highlightId" :filtered="prizes.length > 0" :can-exchange="canMutateShop" @delete="requestDeletePrize"
                 @edit="openEditPrizeDialog" @exchange="openExchangeDialog" />
 
             <ShopRecordsPanel :records="recentRecords" :loading="recordsLoading" :total="recordsTotal"
                 :page-size="recordsPageSize" :current-page="recordsCurrentPage" :student-id-name-map="studentIdNameMap"
-                :prize-id-map="prizeIdMap" preview @open-full="handleViewRecords" @undo="requestUndoExchange" />
+                :prize-id-map="prizeIdMap" preview :writable="canMutateShop && !changingOrder" @use-voucher="requestVoucher" @open-full="handleViewRecords" @undo="requestUndoExchange" />
         </div>
 
         <ShopRecordsPanel v-else key="records" :records="records" :loading="recordsLoading" :total="recordsTotal"
             :page-size="recordsPageSize" :current-page="recordsCurrentPage" :student-id-name-map="studentIdNameMap"
-            :prize-id-map="prizeIdMap" @page-change="handleRecordsPageChange" @undo="requestUndoExchange" />
+            :prize-id-map="prizeIdMap" :writable="canMutateShop && !changingOrder" @use-voucher="requestVoucher" @page-change="handleRecordsPageChange" @undo="requestUndoExchange" />
 
         <ShopPrizeEditorDialog v-model="itemDialogVisible" :form="itemForm" :mode="itemDialogMode" @save="savePrize" />
 
@@ -49,6 +77,8 @@
             description="删除后该商品会从当前商城中移除，已有兑换记录不会被自动删除，请确认后再执行。" :message="deleteDialogMessage" confirm-text="确认删除"
             @confirm="confirmDeletePrize" />
 
+        <StudentsConfirmDialog v-model="voucherVisible" title="核销奖励券" eyebrow="奖励券"
+            description="整单一次核销，核销后无法撤销兑换。" :message="voucherMessage" confirm-text="确认核销" @confirm="confirmVoucher" />
         <StudentsConfirmDialog v-model="undoDialogVisible" title="撤销兑换" eyebrow="风险操作"
             description="撤销后会回退本次兑换产生的库存和积分变更，请确认这条记录确实需要撤销。" :message="undoDialogMessage" confirm-text="确认撤销"
             @confirm="confirmUndoExchange" />
@@ -56,9 +86,12 @@
 </template>
 
 <script setup lang="ts">
+import { requestId as newRequestId } from '@/utils/requestId'
+import { useAgentPage } from '@/v3/composables/useAgentPage'
 import PageHeader from "@/components/common/PageHeader.vue";
 import { useBusinessAccess } from "@/composables/useBusinessAccess";
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
+import { routeLocationKey } from "vue-router"
 import { ElMessage } from "element-plus"
 import { studentManager } from "@/managers/student"
 import { shopManager } from "@/managers/shop"
@@ -81,7 +114,7 @@ function openImportDialog(): void {
 }
 
 /** 定义商城页签结构。 */
-type ShopViewTab = "overview" | "records"
+type ShopViewTab = "overview" | "records" | "manage"
 
 /** 定义商城概览指标结构。 */
 interface ShopOverviewMetricItem {
@@ -94,6 +127,10 @@ interface ShopOverviewMetricItem {
 
 /** 定义商品编辑表单结构。 */
 interface ShopPrizeFormState {
+    category: string
+    image_url: string
+    is_voucher: boolean
+    expected_stock?: number
     description: string
     icon: string
     id: number
@@ -128,7 +165,36 @@ interface ShopExchangePrizeInfo {
 const { canWrite, allowWrite, allowImportExport } = useBusinessAccess()
 const cacheStore = useCacheStore()
 
-const activeTab = ref<ShopViewTab>("overview")
+const route = inject(routeLocationKey, null)
+const activeTab = ref<ShopViewTab>(route?.query.tab === "records" ? "records" : "overview")
+const highlightId = ref(Number(route?.query.prize) || 0)
+const customer = ref<number | null>(Number(route?.query.student) || null)
+const category = ref("")
+const search = ref("")
+const affordable = ref(false)
+const orderBy = ref("default")
+const prizeCounts = ref<Record<number,number>>({})
+const recentExchange = ref<number>()
+const loadError = ref("")
+const voucherVisible = ref(false)
+const voucher = ref<PrizeRecord>()
+const changingOrder = ref(false)
+const voucherMessage = computed(() => `确认已为${voucher.value?.student_name || '这位学生'}兑现「${voucher.value?.description || '奖励券'}」吗？`)
+let exchangeIntent: { key:string; id:string } | undefined
+let highlightTimer: ReturnType<typeof setTimeout> | undefined
+const categories = computed(() => [...new Set(prizes.value.flatMap(p => p.category ? [p.category] : []))])
+const balance = computed(() => customer.value ? availablePointsByStudentId.value[customer.value] : undefined)
+const filteredPrizes = computed(() => {
+    const rows = prizes.value.filter(p =>
+        (!search.value.trim() || p.name?.toLowerCase().includes(search.value.toLowerCase().trim())) &&
+        (!category.value || category.value === p.category) &&
+        (activeTab.value === 'manage' || ((!highlightId.value || p.id === highlightId.value) &&
+            (!customer.value || !affordable.value || ((p.stock || 0) > 0 && (p.points || 0) <= (balance.value ?? 0))))))
+    if (orderBy.value === 'popular') rows.sort((a,b) => (prizeCounts.value[b.id || 0] || 0) - (prizeCounts.value[a.id || 0] || 0))
+    if (orderBy.value === 'points') rows.sort((a,b) => (a.points || 0) - (b.points || 0))
+    if (orderBy.value === 'stock') rows.sort((a,b) => (a.stock || 0) - (b.stock || 0))
+    return rows
+})
 const students = ref<StudentDTO[]>([])
 const prizes = ref<Prize[]>([])
 const records = ref<PrizeRecord[]>([])
@@ -149,6 +215,7 @@ const undoDialogVisible = ref(false)
 const pendingUndoRecord = ref<PrizeRecord | null>(null)
 
 const itemForm = reactive<ShopPrizeFormState>({
+    category: "", image_url: "", is_voucher: false,
     description: "",
     icon: "goods-filled",
     id: 0,
@@ -270,6 +337,11 @@ const selectedPrize = computed<Prize | null>(() => {
 })
 
 /** 返回兑换弹窗的商品预览信息。 */
+useAgentPage(() => {
+    const item = highlightId.value ? prizeIdMap.value[highlightId.value] : filteredPrizes.value.length === 1 ? filteredPrizes.value[0] : undefined
+    return { student: customer.value ?? undefined, prize: item?.id, label: item?.name }
+})
+
 const selectedPrizeInfo = computed<ShopExchangePrizeInfo>(() => ({
     description: selectedPrize.value?.description?.trim() || "",
     icon: selectedPrize.value?.icon?.trim() || "goods-filled",
@@ -367,6 +439,9 @@ function toNumber(value: unknown, fallback = 0): number {
 function openAddPrizeDialog(): void {
     if (!allowWrite()) return
     itemDialogMode.value = "add"
+    itemForm.category = itemForm.image_url = ""
+    itemForm.is_voucher = false
+    itemForm.expected_stock = undefined
     itemForm.id = 0
     itemForm.name = ""
     itemForm.points = 0
@@ -380,6 +455,10 @@ function openAddPrizeDialog(): void {
 function openEditPrizeDialog(prize: Prize): void {
     if (!allowWrite()) return
     itemDialogMode.value = "edit"
+    itemForm.category = prize.category || ""
+    itemForm.image_url = prize.image_url || ""
+    itemForm.is_voucher = !!prize.is_voucher
+    itemForm.expected_stock = prize.stock ?? 0
     itemForm.id = toNumber(prize.id, 0)
     itemForm.name = prize.name?.trim() || ""
     itemForm.points = toNumber(prize.points, 0)
@@ -392,6 +471,11 @@ function openEditPrizeDialog(prize: Prize): void {
 /** 保存商品新增或编辑结果。 */
 async function savePrize(): Promise<void> {
     if (!allowWrite()) return
+    if (!canMutateShop.value) return
+    if (itemForm.image_url && !itemForm.image_url.startsWith("https://")) {
+        ElMessage.warning("请使用 HTTPS 图片链接")
+        return
+    }
     if (!itemForm.name.trim()) {
         ElMessage.warning("请输入商品名称")
         return
@@ -415,6 +499,7 @@ async function savePrize(): Promise<void> {
     try {
         if (itemDialogMode.value === "add") {
             const createPayload: CreatePrizeReq = {
+                category: itemForm.category.trim(), image_url: itemForm.image_url.trim(), is_voucher: itemForm.is_voucher,
                 description: itemForm.description.trim(),
                 icon: itemForm.icon,
                 name: itemForm.name.trim(),
@@ -431,6 +516,8 @@ async function savePrize(): Promise<void> {
             }
 
             await shopManager.updatePrize(itemForm.id, {
+                expected_stock: itemForm.expected_stock,
+                category: itemForm.category.trim(), image_url: itemForm.image_url.trim(), is_voucher: itemForm.is_voucher,
                 description: itemForm.description.trim(),
                 icon: itemForm.icon,
                 name: itemForm.name.trim(),
@@ -513,7 +600,7 @@ async function openExchangeDialog(prize: Prize): Promise<void> {
     }
 
     exchangeForm.prizeId = toNumber(prize.id, 0)
-    exchangeForm.studentId = null
+    exchangeForm.studentId = customer.value || null
     exchangeForm.count = 1
     exchangeError.value = ""
     exchangeDialogVisible.value = true
@@ -574,13 +661,17 @@ async function confirmExchange(): Promise<void> {
     exchangeSubmitting.value = true
     exchangeError.value = ""
     try {
-        await shopManager.exchangePrize(
-            classId,
-            prizeId,
-            studentId,
-            count
-        )
+        const price = selectedPrize.value.points
+        const key = JSON.stringify([classId, scope.semesterId, prizeId, studentId, count, price])
+        if (exchangeIntent?.key !== key) exchangeIntent = { key, id: newRequestId() }
+        await shopManager.exchangePrize(classId, prizeId, studentId, count, {
+            client_request_id: exchangeIntent.id, semester_id: scope.semesterId || undefined, expected_points: price,
+        })
         if (!isCurrentShopScope(scope)) return
+        exchangeIntent = undefined
+        recentExchange.value = prizeId
+        clearTimeout(highlightTimer)
+        highlightTimer = setTimeout(() => { recentExchange.value = undefined }, 1300)
         ElMessage.success(`${studentName} 已成功兑换 ${count} 个 ${prizeName}`)
         exchangeDialogVisible.value = false
         studentsLoadedForClassId = null
@@ -597,9 +688,31 @@ async function confirmExchange(): Promise<void> {
     }
 }
 
+function requestVoucher(record: PrizeRecord) {
+    if (!canMutateShop.value || changingOrder.value || !record.is_voucher || record.used_at) return
+    voucher.value = record
+    voucherVisible.value = true
+}
+async function confirmVoucher() {
+    if (!allowWrite() || !canMutateShop.value || changingOrder.value || !voucher.value?.id) return
+    const scope = captureShopScope()
+    changingOrder.value = true
+    voucherVisible.value = false
+    try {
+        await shopManager.useVoucher(voucher.value.id)
+        if (!isCurrentShopScope(scope)) return
+        ElMessage.success("奖励券已核销")
+        await loadRecordsPage(recordsCurrentPage.value)
+    } catch {
+        if (isCurrentShopScope(scope)) ElMessage.warning("请刷新兑换记录核对核销状态")
+    } finally {
+        changingOrder.value = false
+    }
+}
+
 /** 请求撤销兑换记录。 */
 function requestUndoExchange(record: PrizeRecord): void {
-    if (!allowWrite()) return
+    if (!allowWrite() || !canMutateShop.value || changingOrder.value || record.used_at) return
     pendingUndoRecord.value = record
     undoDialogVisible.value = true
 }
@@ -607,6 +720,8 @@ function requestUndoExchange(record: PrizeRecord): void {
 /** 确认撤销当前兑换记录。 */
 async function confirmUndoExchange(): Promise<void> {
     if (!allowWrite()) return
+    if (!canMutateShop.value || changingOrder.value) return
+    const scope = captureShopScope()
     const record = pendingUndoRecord.value
     undoDialogVisible.value = false
     if (!record) {
@@ -621,13 +736,17 @@ async function confirmUndoExchange(): Promise<void> {
     }
 
     try {
+        changingOrder.value = true
         await shopManager.undoExchangePrize(orderId)
+        if (!isCurrentShopScope(scope)) return
+        studentsLoadedForClassId = null
         ElMessage.success("兑换记录已撤销")
-        await refreshPrizes()
-        await loadRecordsPage(recordsCurrentPage.value)
+        const page = records.value.length === 1 ? Math.max(1, recordsCurrentPage.value - 1) : recordsCurrentPage.value
+        await Promise.all([refreshPrizes(), loadRecordsPage(page), ensureStudentsLoaded()])
     } catch (error) {
         console.error(error)
     } finally {
+        changingOrder.value = false
         pendingUndoRecord.value = null
     }
 }
@@ -727,11 +846,14 @@ async function loadRecordsPage(page: number): Promise<boolean> {
 
         const response = await shopManager.listPrizeRecords({
             class_id: classId,
+            student_id: activeTab.value === 'records' && customer.value ? customer.value : undefined,
+            include_counts: 1,
             limit: recordsPageSize.value,
             offset: (nextPage - 1) * recordsPageSize.value,
         })
 
         if (requestId !== lastRecordsRequestId || !isCurrentShopScope(scope)) return false
+        prizeCounts.value = response.prize_counts ?? {}
         records.value = [...(response.items ?? [])].sort((currentItem, nextItem) => {
             return toNumber(nextItem.id, 0) - toNumber(currentItem.id, 0)
         })
@@ -785,26 +907,42 @@ watch(recordsLoading, (loading) => {
 onMounted(() => window.addEventListener(AGENT_ACTION_SUCCEEDED_EVENT, handleAgentActionSucceeded))
 onBeforeUnmount(() => {
     shopViewActive = false
+    clearTimeout(highlightTimer)
     window.removeEventListener(AGENT_ACTION_SUCCEEDED_EVENT, handleAgentActionSucceeded)
     pendingAgentRecordsRefresh = null
 })
 
-onMounted(async () => {
-    await Promise.all([
-        refreshPrizes(),
-        loadRecordsPage(1),
-    ])
+async function reloadShop() {
+    const scope = captureShopScope()
+    loadError.value = ""
+    const results = await Promise.all([refreshPrizes(), loadRecordsPage(1), ensureStudentsLoaded()])
+    if (isCurrentShopScope(scope) && results.some(ok => !ok)) loadError.value = "部分数据加载失败"
+}
+onMounted(reloadShop)
+
+watch(() => route?.query, query => {
+    activeTab.value = query?.tab === 'records' ? 'records' : 'overview'
+    customer.value = Number(query?.student) || null
+    highlightId.value = Number(query?.prize) || 0
+    search.value = category.value = ""
+    affordable.value = false
 })
 
 watch([activeClassId, () => cacheStore.profile?.id, () => cacheStore.getActiveSemesterId()], async () => {
     lastStudentsRequestId += 1
+    customer.value = null
+    exchangeIntent = undefined
+    voucherVisible.value = undoDialogVisible.value = itemDialogVisible.value = deleteDialogVisible.value = false
+    pendingUndoRecord.value = null
+    voucher.value = undefined
+    prizeCounts.value = {}
     exchangeDialogVisible.value = false
     exchangeError.value = ""
     students.value = []
     studentsLoadedForClassId = null
     records.value = []
     recordsTotal.value = 0
-    await loadRecordsPage(1)
+    await reloadShop()
 })
 
 watch(() => [exchangeForm.studentId, exchangeForm.count], () => {
@@ -815,9 +953,10 @@ watch(canMutateShop, allowed => {
     if (!allowed) exchangeDialogVisible.value = false
 })
 
-watch(activeTab, async (tab) => {
-    if (tab === "overview" && recordsCurrentPage.value !== 1) {
-        await loadRecordsPage(1)
+watch([activeTab, customer], async ([tab, student], [previousTab, previousStudent]) => {
+    if (!student) affordable.value = false
+    if (tab === 'records' || previousTab === 'records') {
+        if (student !== previousStudent || student || recordsCurrentPage.value !== 1) await loadRecordsPage(1)
     }
 })
 </script>
@@ -900,5 +1039,29 @@ watch(activeTab, async (tab) => {
     .shop-view__content-grid {
         grid-template-columns: 1fr;
     }
+}
+.shop-view { grid-template-columns:minmax(0,1fr); gap:14px; }
+.shop-view__tab-button { min-height:42px; font-weight:550; font-size:14px; }
+.shop-view__tabs { margin:0; background:var(--ta-surface-solid); border:1px solid var(--ta-line); }
+.shop-view__tab-button.is-active { background:var(--ta-blue-soft); color:var(--ta-blue); }
+.exchange-filter { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:14px; color:var(--ta-text-secondary); }
+.exchange-filter .el-select { max-width:360px; flex:1 1 175px; min-width:0; }
+.exchange-filter :deep(.el-select__wrapper) { min-height:44px; }
+.exchange-filter label { display:inline-flex; align-items:center; gap:3px; min-height:42px; }
+.exchange-filter input[type=search] { flex:1; max-width:360px; font-size:16px; min-height:44px; min-width:0; padding:8px 10px; border-radius:8px; border:1px solid var(--ta-line); background:var(--ta-surface-solid); color:var(--ta-text); }
+.exchange-filter .prize-filter { flex:0 0 148px; }
+@media(max-width:660px) {
+    .shop-view { gap:9px; }
+    .shop-view :deep(.page-header p) { display:none; }
+    .shop-view__tabs { width:100%; }
+    .shop-view__tab-button { flex:1; padding-inline:4px; }
+    .exchange-filter .prize-filter { flex-basis:96px; }
+    .exchange-filter .prize-sort { flex-basis:122px; }
+    .prize-filter :deep(.el-select__wrapper) { padding-inline:10px; font-size:13px; }
+    .exchange-filter { gap:5px; }
+}
+@media(max-width:359px) {
+    .exchange-filter input[type=search] { flex-basis:100%; }
+    .exchange-filter .prize-filter { flex:1; }
 }
 </style>

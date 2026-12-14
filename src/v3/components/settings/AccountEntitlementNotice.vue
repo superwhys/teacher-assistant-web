@@ -118,8 +118,16 @@ async function synchronizeEntitlement(): Promise<void> {
 }
 
 @media (max-width: 660px) {
-    .account-entitlement__subscribe {
-        margin: 0 0 8px;
+    .account-entitlement :deep(.app-notice-bar__actions) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+    .account-entitlement :deep(.app-notice-bar__actions .app-notice-bar__action) {
+        width: auto;
+        flex: 1 0 auto;
+        margin: 0;
+        min-height: 44px;
     }
 }
 </style>

@@ -42,7 +42,7 @@ interface AgentToolStatus {
 export interface AgentToolStep extends AgentToolStatus {
     call_id: string;
     step: number;
-    purpose?: string; // 小 Y 调用前给老师的简短说明。较早的工具记录可能没有这个字段。
+    purpose?: string; // 小慢调用前给老师的简短说明。较早的工具记录可能没有这个字段。
     arguments?: Record<string, unknown>;
 }
 

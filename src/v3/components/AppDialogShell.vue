@@ -5,6 +5,7 @@
         :style="{ '--app-dialog-height': height, '--app-dialog-max-height': maxHeight }"
         :title="title"
         :show-close="showClose && !busy"
+        :before-close="beforeClose"
         :close-on-click-modal="!busy"
         :close-on-press-escape="!busy"
         destroy-on-close
@@ -45,6 +46,7 @@ defineOptions({ name: "AppDialogShell" })
 interface AppDialogShellProps {
     description?: string
     busy?: boolean
+    beforeClose?: (done: () => void) => void
     eyebrow?: string
     height?: string
     maxHeight?: string

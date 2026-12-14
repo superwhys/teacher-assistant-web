@@ -4,7 +4,7 @@ import { ApiRequestError } from "@/types/api"
 import { useRollCall } from "../useRollCall"
 
 const mocks = vi.hoisted(() => ({ students: vi.fn(), groups: vi.fn(), apply: vi.fn() }))
-vi.mock("@/api/points", () => ({ pointsApi: { listGroups: mocks.groups, applyRule: mocks.apply } }))
+vi.mock("@/api/points", () => ({ pointsApi: { listGroups: mocks.groups, applyRuleBatch: mocks.apply } }))
 vi.mock("@/managers/student", () => ({ studentManager: { list: mocks.students } }))
 vi.mock("element-plus", () => ({ ElMessage: { warning: vi.fn() } }))
 
@@ -43,13 +43,53 @@ beforeEach(() => {
     Object.assign(context, { classId: 1, semesterId: 2, status: 1, token: "teacher", canWrite: true })
     mocks.students.mockResolvedValue(studentList)
     mocks.groups.mockResolvedValue({ data: { groups: [ruleGroup] } })
-    mocks.apply.mockResolvedValue({ data: { student_id: 12, available_points: 8 } })
+    mocks.apply.mockResolvedValue({ data: { operation_id: 22, wallets: [{ student_id: 12, available_points: 8 }] } })
     vi.spyOn(Math, "random").mockReturnValue(0.75)
     activeScope = effectScope()
 })
 afterEach(() => { activeScope.stop(); vi.restoreAllMocks() })
 
 describe("点名后直接评分", () => {
+    it("同一轮无重复、支持多人抽取与临时排除，换班清空进度", async () => {
+        const roll = await start()
+        roll.noRepeat.value = true
+        roll.draw()
+        roll.draw()
+        expect(roll.called.value).toEqual([12,10])
+        expect(roll.remaining.value).toHaveLength(0)
+        roll.resetRound()
+        roll.excluded.value = [10]
+        roll.drawCount.value = 2
+        roll.draw()
+        expect(roll.picked.value.map(s => s.id)).toEqual([12])
+        roll.resetRound()
+        roll.excluded.value = []
+        roll.draw()
+        expect(new Set(roll.picked.value.map(s => s.id)).size).toBe(2)
+        context.classId = 98
+        expect(roll.picked.value).toHaveLength(0)
+        expect(roll.called.value).toHaveLength(0)
+    })
+    it("从卡片切到完整页保留本轮，身份切换清空", async () => {
+        const memory = new Map<string,string>()
+        vi.stubGlobal('sessionStorage', { getItem: (key:string) => memory.get(key) || null,
+            setItem: (key:string, value:string) => memory.set(key,value), removeItem: (key:string) => memory.delete(key) })
+        try {
+            const roll = await start()
+            roll.draw()
+            await settle()
+            const picked = roll.selected.value?.id
+            activeScope.stop()
+            activeScope = effectScope()
+            const page = await start()
+            expect(page.selected.value?.id).toBe(picked)
+            expect(page.called.value).toEqual([picked])
+            context.token = "someone-else"
+            await settle()
+            expect(page.selected.value).toBeNull()
+        } finally { vi.unstubAllGlobals() }
+    })
+
     it("只给实际抽中的学生评分，提交时锁定对象，成功后下一位可继续使用刚才的规则", async () => {
         const roll = await start()
         expect(roll.selected.value).toBeNull()
@@ -61,15 +101,15 @@ describe("点名后直接评分", () => {
         expect(roll.selected.value?.name).toBe("小林")
         expect(roll.quickRules.value.map(rule => rule.id)).toEqual([3])
 
-        const request = deferred<{ data: { student_id: number; available_points: number } }>()
+        const request = deferred<{ data: { operation_id:number; wallets:{ student_id: number; available_points: number }[] } }>()
         mocks.apply.mockReturnValueOnce(request.promise)
         const first = roll.applyRule({ id: 3 })
         await roll.applyRule({ id: 3 })
         vi.mocked(Math.random).mockReturnValue(0.1)
         roll.draw()
-        expect(mocks.apply).toHaveBeenCalledExactlyOnceWith({ class_id: 1, semester_id: 2, student_id: 12, rule_id: 3, count: 1 })
+        expect(mocks.apply).toHaveBeenCalledExactlyOnceWith({ class_id: 1, semester_id: 2, student_ids: [12], rule_id: 3, count: 1, expected_points:2, client_request_id: expect.any(String) })
         expect(roll.selected.value?.id).toBe(12)
-        request.resolve({ data: { student_id: 12, available_points: 8 } })
+        request.resolve({ data: { operation_id: 22, wallets: [{ student_id: 12, available_points: 8 }] } })
         await first
         expect(roll.selected.value?.availablePoints).toBe(8)
         expect(roll.feedback.value?.text).toContain("小林 · 积极发言 +2 分")
@@ -80,7 +120,7 @@ describe("点名后直接评分", () => {
         roll.openSelector()
         expect(roll.selected.value?.id).toBe(10)
         await roll.applyRule({ id: 7 }, 3)
-        expect(mocks.apply).toHaveBeenLastCalledWith({ class_id: 1, semester_id: 2, student_id: 10, rule_id: 7, count: 3 })
+        expect(mocks.apply).toHaveBeenLastCalledWith({ class_id: 1, semester_id: 2, student_ids: [10], rule_id: 7, count: 3, expected_points:-1, client_request_id: expect.any(String) })
         expect(roll.feedback.value?.text).toContain("−3 分")
         expect(roll.selectorVisible.value).toBe(false)
         expect(roll.quickRules.value[0]?.id).toBe(7)

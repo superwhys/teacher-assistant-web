@@ -28,7 +28,7 @@ const groups = ref<RuleGroup[]>([])
 const selected = ref(0)
 const selectedRule = computed(() => rules.value.find(rule => rule.id === selected.value))
 const rules = computed(() => groups.value.flatMap(group => group.rules ?? [])
-    .filter(rule => rule.id && rule.points_type === 1 && (rule.points ?? 0) > 0))
+    .filter(rule => !rule.disabled && rule.id && rule.points_type === 1 && (rule.points ?? 0) > 0))
 const eligible = computed(() => props.task.students.filter(student => student.status === 'submitted' && !student.awarded))
 let request = 0
 onScopeDispose(() => { request++ })
@@ -87,13 +87,14 @@ async function confirm() {
     </button>
     <AppDialogShell v-model="visible" title="给已交学生加分" width="480px" height="auto" :busy="saving"
         :description="`《${task.title}》有 ${eligible.length} 名已交学生尚未获得本次积分。`">
+        <p v-if="eligible.some(s => s.award_revoked)">本次包含曾撤回奖励的学生，将为他们重新发放。</p>
         <p v-if="loading" role="status">正在读取加分规则…</p>
         <label v-else-if="rules.length" class="award-field">
             加分规则
-            <select v-model="selected" :disabled="saving">
-                <option :value="0" disabled>选择规则</option>
-                <option v-for="rule in rules" :key="rule.id" :value="rule.id">{{ rule.name }}（+{{ rule.points }} 分）</option>
-            </select>
+            <el-select v-model="selected" :disabled="saving" aria-label="加分规则" size="large">
+                <el-option label="选择规则" :value="0" disabled />
+                <el-option v-for="rule in rules" :key="rule.id" :value="rule.id!" :label="rule.name + '（+' + rule.points + ' 分）'" />
+            </el-select>
         </label>
         <p v-else-if="!error">请先在「积分管理」中添加加分规则。</p>
         <p v-if="error" role="alert">{{ error }} <button v-if="!saving" type="button" class="ghost-button" @click="open">重新加载规则</button></p>
@@ -108,5 +109,4 @@ async function confirm() {
 
 <style scoped>
 .award-field { display: grid; gap: 8px; }
-.award-field select { width: 100%; padding: 10px; font: inherit; color: inherit; border: 1px solid var(--ta-border); border-radius: 6px; }
 </style>

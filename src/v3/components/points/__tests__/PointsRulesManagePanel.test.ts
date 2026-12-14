@@ -8,9 +8,6 @@ const access = vi.hoisted(() => ({ canImportExport: true }))
 vi.mock('@/composables/useBusinessAccess', () => ({
     useBusinessAccess: () => ({ canImportExport: computed(() => access.canImportExport) }),
 }))
-vi.mock('element-plus/es', () => ({ ElLoadingDirective: {}, ElSkeleton: { render: () => null } }))
-vi.mock('element-plus/es/components/base/style/css', () => ({}))
-vi.mock('element-plus/es/components/loading/style/css', () => ({}))
 
 async function renderCreateButton(ruleGroups: RuleGroup[], canMutatePoints = true) {
     const html = await renderToString(createSSRApp(PointsRulesManagePanel, {

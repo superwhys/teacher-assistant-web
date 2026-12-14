@@ -41,6 +41,11 @@
         <div v-else-if="ruleGroups.length > 0" class="rule-shell" v-loading="ruleGroupsLoading" :aria-busy="ruleGroupsLoading">
             <div class="rules-workspace">
                 <aside class="rule-groups-panel">
+                    <el-select class="compact-groups" aria-label="选择规则组" :model-value="selectedRuleGroupId"
+                        @change="handleSelectGroup">
+                        <el-option v-for="group in ruleGroups" :key="group.id" :value="group.id!"
+                            :label="group.name + ' · ' + (group.rules?.length || 0) + ' 项'" />
+                    </el-select>
                     <div class="rule-groups-panel__head">
                         <div>
                             <span class="summary-eyebrow">规则组列表</span>
@@ -97,13 +102,12 @@
                 <section class="rule-items-panel">
                     <div class="rule-items-panel__head">
                         <div class="rule-items-panel__title">
-                            <span class="summary-eyebrow">当前规则组</span>
-                            <h4>{{ selectedRuleGroup?.name || "未选择规则组" }}</h4>
+                            <span class="summary-eyebrow">{{ search.trim() ? "搜索结果" : "当前规则组" }}</span>
+                            <h4>{{ search.trim() ? "全部分组 · " + filteredRuleItems.length + " 项" : selectedRuleGroup?.name || "未选择规则组" }}</h4>
                         </div>
                     </div>
 
                     <div class="rule-items-panel__toolbar">
-                        <span class="rule-items-panel__hint">在学生管理或随机点名中选择积分项，即可给学生加分或扣分。</span>
                         <div class="rule-items-panel__toolbar-actions">
                             <div class="filter-button-group">
                                 <button
@@ -146,7 +150,8 @@
                         </div>
                     </div>
 
-                    <div v-if="selectedRuleGroupRules.length === 0" class="empty-state">
+                    <input type="search" v-model="search" class="rule-search" placeholder="在全部分组中搜索积分规则" aria-label="搜索积分规则" />
+                    <div v-if="!search && selectedRuleGroupRules.length === 0" class="empty-state">
                         <strong>当前规则组还没有积分项</strong>
                         <p>可以先新增一个积分项，作为课堂加分或扣分的标准动作。</p>
                     </div>
@@ -157,10 +162,13 @@
                     </div>
 
                     <div v-else class="rule-item-list">
-                        <article v-for="rule in filteredRuleItems" :key="rule.id" class="rule-item-row">
+                        <article v-for="rule in filteredRuleItems" :key="rule.id" class="rule-item-row" :class="{ highlighted: highlightId === rule.id }">
                             <div class="rule-item-row__main">
                                 <div class="rule-item-row__title">
                                     <strong>{{ rule.name || "未命名积分项" }}</strong>
+                                    <small v-if="search.trim()">{{ groupNames.get(rule.id) }}</small>
+                                    <small v-if="rule.pinned">已置顶</small>
+                                    <small v-if="rule.disabled">已停用</small>
                                     <span class="points-badge" :class="inferRuleSign(rule) === 'minus' ? 'is-minus' : 'is-plus'">
                                         {{ inferRuleSign(rule) === "minus" ? "-" : "+" }}{{ Math.abs(toNumber(rule.points, 0)) }}
                                     </span>
@@ -168,6 +176,14 @@
                             </div>
 
                             <div class="rule-item-row__actions">
+                                <button type="button" class="ghost-button" :disabled="!canMutatePoints" @click="emit('preference', rule, {pinned:!rule.pinned})">
+                                    {{ rule.pinned ? '取消置顶' : '置顶' }}
+                                </button>
+                                <button type="button" class="ghost-button" :disabled="!canMutatePoints" @click="emit('preference', rule, {disabled:!rule.disabled})">
+                                    {{ rule.disabled ? '启用' : '停用' }}
+                                </button>
+                                <button type="button" class="ghost-button" :disabled="!canMutatePoints || !!search.trim()"
+                                    @click="emit('preference', rule, {sort_order: Math.min(...selectedRuleGroupRules.map(r => r.sort_order || 0)) - 1})">移至首位</button>
                                 <button
                                     type="button"
                                     class="ghost-button ghost-button--small"
@@ -218,6 +234,7 @@ defineOptions({ name: "PointsRulesManagePanel" })
 
 /** 定义积分规则管理面板属性。 */
 interface PointsRulesManagePanelProps {
+    highlightId?: number
     canMutatePoints: boolean
     hasActiveClass: boolean
     ruleGroups: RuleGroup[]
@@ -241,6 +258,7 @@ const emit = defineEmits<{
     (e: "delete-rule", rule: Rule): void
     (e: "edit-group"): void
     (e: "edit-rule", rule: Rule): void
+    (e: "preference", rule: Rule, changes: Partial<Rule>): void
     (e: "import-items"): void
     (e: "import-records"): void
     (e: "open-export"): void
@@ -249,15 +267,18 @@ const emit = defineEmits<{
 
 const currentRuleViewFilter = ref<RuleViewFilter>("all")
 
+const search = ref("")
+const groupNames = computed(() => new Map(props.ruleGroups.flatMap(group =>
+    (group.rules ?? []).map(rule => [rule.id, group.name] as const))))
 const filteredRuleItems = computed<Rule[]>(() => {
-    if (currentRuleViewFilter.value === "all") {
-        return props.selectedRuleGroupRules
-    }
-
-    return props.selectedRuleGroupRules.filter((rule) => inferRuleSign(rule) === currentRuleViewFilter.value)
+    const keyword = search.value.trim().toLowerCase()
+    const items = keyword ? props.ruleGroups.flatMap(group => group.rules ?? []) : props.selectedRuleGroupRules
+    return items.filter(rule => (!keyword || rule.name?.toLowerCase().includes(keyword))
+        && (currentRuleViewFilter.value === 'all' || inferRuleSign(rule) === currentRuleViewFilter.value))
 })
 
 const filteredRuleEmptyTitle = computed<string>(() => {
+    if (search.value.trim()) return "未找到匹配的积分项"
     if (currentRuleViewFilter.value === "plus") {
         return "当前规则组还没有加分项"
     }
@@ -268,6 +289,7 @@ const filteredRuleEmptyTitle = computed<string>(() => {
 })
 
 const filteredRuleEmptyDescription = computed<string>(() => {
+    if (search.value.trim()) return "可以换个关键词或切换加扣分筛选。"
     if (currentRuleViewFilter.value === "plus") {
         return "可以新增一个加分项，用于鼓励课堂表现优秀的学生。"
     }
@@ -297,6 +319,7 @@ function inferRuleSign(rule: Rule): "plus" | "minus" {
 
 /** 切换当前选中的规则组。 */
 function handleSelectGroup(groupId: number): void {
+    search.value = ""
     emit("update:selectedRuleGroupId", groupId)
 }
 
@@ -307,6 +330,12 @@ function handleSelectRuleViewFilter(filter: RuleViewFilter): void {
 </script>
 
 <style scoped>
+.rule-search { width:100%; margin:8px 0; font-size:15px; background:var(--ta-surface-muted); border-radius:8px; min-height:42px; padding:9px 12px; border:1px solid var(--ta-line); color:var(--ta-text); }
+.rule-item-row__actions { flex-wrap:wrap; }
+.rule-item-row.highlighted { background:var(--ta-blue-soft); border-radius:9px; }
+.rule-item-row small { color:var(--ta-text-secondary); }
+.rule-item-row { flex-wrap:wrap; }
+
 .rules-panel {
     min-width: 0;
     padding: 20px;
@@ -664,7 +693,16 @@ function handleSelectRuleViewFilter(filter: RuleViewFilter): void {
     }
 }
 
+.compact-groups { display:none; }
 @media (max-width: 920px) {
+    .compact-groups { display:block; min-width:0; }
+    .compact-groups :deep(.el-select__wrapper) { min-height:44px; }
+    .rule-groups-panel { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; padding:8px; }
+    .rule-groups-panel .rule-groups-panel__head, .rule-groups-list, .rule-items-panel__head { display:none; }
+    .rule-groups-panel .rule-groups-panel__actions { margin:0; padding:0; border:0; grid-column:1 / -1; }
+    .rule-groups-panel .rule-groups-panel__actions button { flex:1; }
+    .rule-groups-panel .rule-groups-panel__create { margin:0; width:auto; }
+    .rule-items-panel .rule-items-panel__toolbar { border-top:0; margin:0; padding-top:0; }
     .rules-workspace {
         grid-template-columns: 1fr;
     }

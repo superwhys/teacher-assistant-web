@@ -16,7 +16,7 @@
                 <span>{{ completed ? '全部阶段已完成' : `第 ${stageIndex + 1} / ${stageCount} 阶段` }}</span>
                 <strong :title="stageName">{{ stageName }}</strong>
             </div>
-            <div class="tools-timer-card__display">{{ displayTime }}</div>
+            <div class="tools-timer-card__display" :class="{ ending: displayTime.startsWith('00:') && Number(displayTime.slice(3)) <= 10 }">{{ displayTime }}</div>
 
             <div v-if="showModeSwitch" class="tools-timer-card__progress">
                 <span>总进度 {{ progress }}%</span>
@@ -184,6 +184,7 @@ function adjustCustomPreset(delta: number): void {
 </script>
 
 <style scoped>
+.tools-timer-card__display.ending { color:var(--ta-orange); }
 .tools-timer-card__content {
     width: 100%;
     display: grid;

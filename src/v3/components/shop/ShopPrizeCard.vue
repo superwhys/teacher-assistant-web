@@ -1,6 +1,6 @@
 <template>
-    <article class="shop-card">
-        <div class="shop-card__toolbar">
+    <article class="shop-card" :class="{ redeemed, highlighted }">
+        <div v-if="manage" class="shop-card__toolbar">
             <el-dropdown trigger="click" placement="bottom-end" popper-class="shop-card-actions-menu"
                 @command="handleActionCommand">
                 <button type="button" class="shop-card__menu-button" aria-label="商品操作" @click.stop>
@@ -22,12 +22,16 @@
         </div>
 
         <div class="shop-card__visual" :class="visualClass">
-            <component :is="iconComponent" />
+            <img v-if="item.image_url?.startsWith('https://') && !imageFailed" :src="item.image_url" alt="" loading="lazy" referrerpolicy="no-referrer" @error="imageFailed = true" />
+            <component v-else :is="iconComponent" />
         </div>
 
         <div class="shop-card__title">
             <strong>{{ itemName }}</strong>
-            <p>{{ itemDescription }}</p>
+            <small v-if="item.category || item.is_voucher">{{ item.category }}{{ item.is_voucher ? ' · 奖励券' : '' }}</small>
+            <p v-if="itemDescription">{{ itemDescription }}</p>
+            <small v-if="missing" class="missing">还差 {{ missing }} 分</small>
+            <small v-else-if="count">本学期已兑 {{ count }} 件</small>
         </div>
 
         <div class="shop-card__footer">
@@ -37,11 +41,11 @@
             </div>
 
             <div class="shop-card__meta">
-                <span class="shop-card__stock" :class="{ 'is-empty': itemStock <= 0 }">
-                    {{ itemStock <= 0 ? "库存不足" : `库存 ${itemStock}` }} </span>
-                        <button type="button" class="exchange-button" :disabled="itemStock <= 0 || !canExchange"
-                            @click="emit('exchange', item)">
-                            {{ itemStock <= 0 ? "已兑完" : "兑换" }} </button>
+                <span class="shop-card__stock" :class="{ 'is-empty': itemStock <= 0, low: itemStock > 0 && itemStock <= 3 }">
+                    {{ itemStock <= 0 ? "已兑完" : (itemStock <= 3 ? "仅剩 " : "库存 ") + itemStock }}</span>
+                <button v-if="!manage" type="button" class="exchange-button" :disabled="itemStock <= 0 || !canExchange || !!missing"
+                    @click="emit('exchange', item)">兑换</button>
+                <button v-else type="button" class="ghost-button" :disabled="!canExchange" @click="emit('edit', item)">编辑</button>
             </div>
         </div>
     </article>
@@ -49,7 +53,7 @@
 
 <script setup lang="ts">
 import { useBusinessAccess } from "@/composables/useBusinessAccess";
-import { computed } from "vue"
+import { computed, ref, watch } from "vue"
 import type { Prize } from "@/types/mall"
 import { getShopIconComponent, getShopVisualClass } from "@/v3/components/shop/shopIcons"
 
@@ -61,11 +65,19 @@ type ShopCardActionCommand = "edit" | "delete"
 
 /** 定义商城商品卡片属性。 */
 interface ShopPrizeCardProps {
+    manage?: boolean
+    balance?: number
+    count?: number
+    redeemed?: boolean
+    highlighted?: boolean
     canExchange: boolean
     item: Prize
 }
 
 const props = defineProps<ShopPrizeCardProps>()
+const imageFailed = ref(false)
+watch(() => props.item.image_url, () => { imageFailed.value = false })
+const missing = computed(() => props.balance == null ? 0 : Math.max(0, (props.item.points ?? 0) - props.balance))
 
 const emit = defineEmits<{
     (e: "delete", item: Prize): void
@@ -329,4 +341,18 @@ function toNumber(value: unknown, fallback = 0): number {
     opacity: 0.42;
 }
 
+.shop-card__visual img { display:block; width:100%; height:90px; border-radius:8px; object-fit:cover; }
+.shop-card__visual { overflow:hidden; }
+.shop-card small { display:block; color:var(--ta-text-secondary); margin-top:4px; font-size:12px; overflow-wrap:anywhere; }
+.shop-card .missing, .shop-card__stock.low { color:var(--ta-orange); }
+.shop-card__stock.low { background:var(--ta-orange-soft); }
+.shop-card.redeemed,.shop-card.highlighted { border-color:var(--ta-blue); box-shadow:0 0 0 2px var(--ta-blue-soft); }
+.shop-card__footer { flex-wrap:wrap; }
+@media(max-width:660px) {
+    .shop-card { padding:9px; }
+    .shop-card__visual,.shop-card__visual img { height:77px; }
+    .shop-card__meta { width:100%; justify-content:space-between; gap:5px; }
+    .shop-card__meta button { flex:1; min-height:44px!important; padding-inline:5px!important; }
+    .shop-card__menu-button { width:44px; height:44px; }
+}
 </style>

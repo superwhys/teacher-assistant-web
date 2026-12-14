@@ -29,6 +29,9 @@ export const mallApi = {
     exchangePrize(data: ExchangePrizeReq): Promise<ApiResponse<null>> {
         return post<null>('/mall/prizes/exchange', data)
     },
+    useVoucher(orderId: number) {
+        return post('/mall/prizes/use-voucher', { order_id: orderId })
+    },
     undoExchangePrize(data: UndoExchangePrizeReq): Promise<ApiResponse<null>> {
         return post<null>('/mall/prizes/undo-exchange', data)
     },

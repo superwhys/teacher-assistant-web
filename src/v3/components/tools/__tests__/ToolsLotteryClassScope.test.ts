@@ -60,6 +60,9 @@ vi.mock('@/v3/components/tools/ToolsLotteryPrizeDialog.vue', () => ({ default: {
 vi.mock('@/v3/components/tools/ToolsLotteryStudentDialog.vue', () => ({ default: { render: () => null } }))
 
 interface WorkspaceState {
+    participantIds: number[]
+    loadParticipants(open: boolean): Promise<void>
+    winners: { studentId?: number; prizeName: string }[]
     records: DrawRecord[]
     recordsLoading: boolean
     isLoading: boolean
@@ -161,6 +164,20 @@ describe('lottery page class context', () => {
         page[drawMethod]()
         expect(page.currentName).toBe('铅笔')
         expect(mocks.createRecords).toHaveBeenCalledWith('4', 23, [expect.objectContaining({ prizeName: '铅笔' })])
+    })
+
+    it('binds each selected student once in a single saved round', async () => {
+        mocks.listStudents.mockResolvedValue([{id: 9, name: '小明', class_id:23}, {id: 10, name: '小林', class_id:23}])
+        const page = await mountWorkspace()
+        await vi.waitFor(() => expect(page.isLoading).toBe(false))
+        await page.loadParticipants(true)
+        page.participantIds = [9,10]
+        page.drawOnce()
+        expect(mocks.createRecords).toHaveBeenCalledOnce()
+        expect(page.winners.map(r => r.studentId)).toEqual([9,10])
+        const saved = mocks.createRecords.mock.calls[0]![2] as DrawRecord[]
+        expect(saved[0]!.id).not.toBe(saved[1]!.id)
+        expect(saved.map(r => r.studentId)).toEqual([9,10])
     })
 
     it('still allows the same prize to win again', async () => {

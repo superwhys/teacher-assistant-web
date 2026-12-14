@@ -1,8 +1,28 @@
 <template>
     <div class="dashboard-view">
-        <PageHeader title="班级总览" description="查看当前班级的课堂数据与状态摘要。" />
+        <PageHeader title="教学工作台" :description="welcome">
+            <template #actions>
+                <button type="button" class="ghost-button" :disabled="summaryLoading" @click="refreshAll"><i-ep-refresh />刷新</button>
+            </template>
+        </PageHeader>
+        <div v-if="!currentClassId || (hasLoadedSummary && !dashboardSummaryResponse.summary.students.value)" class="dashboard-start">
+            <strong>{{ currentClassId ? '先把学生加入班级' : '准备第一个班级' }}</strong>
+            <RouterLink v-if="session.canAccess('/students')" class="primary-button" to="/students">打开学生管理</RouterLink>
+        </div>
+        <template v-else>
+            <nav class="home-actions" aria-label="课堂快捷入口">
+                <RouterLink v-if="canWrite && session.canAccess('/students/classroom')" class="quick-score" to="/students/classroom"><i-ep-star-filled />快速评分</RouterLink>
+                <RouterLink v-if="session.canAccess('/tools/rollcall')" to="/tools/rollcall"><i-ep-user />随机点名</RouterLink>
+                <RouterLink v-if="session.canAccess('/tools/timer')" to="/tools/timer"><i-ep-timer />课堂计时</RouterLink>
+                <RouterLink v-if="session.canAccess('/students/collection-tasks')" to="/students/collection-tasks"><i-ep-tickets />作业收交</RouterLink>
+            </nav>
+            <CollectionToDo v-if="currentSemesterId && session.canAccess('/students/collection-tasks')"
+                :refresh="agentRefreshVersion" :class-id="currentClassId" :semester-id="currentSemesterId" />
+            <ActivityPanel v-if="currentSemesterId && session.canAccess('/points') && session.canAccess('/students')" dashboard
+                :class-id="currentClassId" :semester-id="currentSemesterId" :refresh="agentRefreshVersion" />
+        </template>
 
-        <section class="summary-grid" :aria-busy="summaryLoading">
+        <section v-if="currentClassId" class="summary-grid" :aria-busy="summaryLoading">
             <article v-for="item in summaryItems" :key="item.id" class="summary-card">
                 <div class="summary-card__label">
                     <span>{{ item.label }}</span>
@@ -19,12 +39,15 @@
         </div>
         <p v-else-if="summaryLoading && hasLoadedSummary" class="summary-status" role="status">正在刷新统计…</p>
 
-        <section class="panel-grid">
+        <section v-if="currentClassId && session.canAccess('/points')" class="panel-grid">
             <DashboardRankingPanel :active-class-id="currentClassId" :current-semester-id="currentSemesterId"
                 :refresh-version="agentRefreshVersion" />
             <DashboardRecentRecordsPanel :active-class-id="currentClassId"
-                :current-semester-id="currentSemesterId" :refresh-version="agentRefreshVersion" />
+                :current-semester-id="currentSemesterId" :refresh-version="agentRefreshVersion" :can-write="canWrite && !undoBusy" @undo="undoTarget = $event" />
         </section>
+        <StudentsConfirmDialog :model-value="!!undoTarget" title="撤回课堂评分" confirm-text="确认撤回"
+            :description="undoTarget?.collection_task_id ? '撤回后作业奖励状态也会更新。' : '请核对本次评分范围。'"
+            :message="undoTarget ? undoLabel(undoTarget) : ''" @confirm="confirmUndo" @update:model-value="!$event && (undoTarget = null)" />
     </div>
 </template>
 
@@ -37,7 +60,16 @@ import { useCacheStore } from "@/stores/cacheStore";
 import type { DashboardStatisticsResp } from "@/types/dashboard";
 import { AGENT_ACTION_SUCCEEDED_EVENT, type AgentActionSucceededDetail } from "@/utils/agentEvents";
 import { Clock, Grid, Present, User } from "@element-plus/icons-vue";
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, type Component } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch, type Component } from "vue"
+import { useSessionStore } from "@/stores/sessionStore"
+import { pointsManager } from "@/managers/points"
+import { undoLabel } from "@/utils/ledger"
+import type { Record as LedgerRow } from "@/types/points"
+import { ElMessage } from "element-plus"
+import StudentsConfirmDialog from "@/v3/components/students/StudentsConfirmDialog.vue"
+
+const CollectionToDo = defineAsyncComponent(() => import("@/v3/components/CollectionToDo.vue"))
+const ActivityPanel = defineAsyncComponent(() => import("@/v3/components/ActivityPanel.vue"))
 
 /** 定义摘要卡片结构。 */
 interface SummaryItem {
@@ -71,13 +103,45 @@ interface DashboardSummaryResponseData {
 
 /** 提供摘要卡片的展示配置。 */
 const summaryCardConfigs: SummaryCardConfig[] = [
-    { id: "students", label: "学生人数", helper: "已完成名册导入", icon: User },
-    { id: "groups", label: "分组数量", helper: "支持课堂筛选", icon: Grid },
-    { id: "records", label: "积分记录", helper: "支持撤回最近一次", icon: Clock },
-    { id: "shop", label: "商城奖品", helper: "可用于课堂激励", icon: Present }
+    { id: "students", label: "学生人数", helper: "当前名册", icon: User },
+    { id: "groups", label: "分组数量", helper: "当前班级", icon: Grid },
+    { id: "records", label: "积分记录", helper: "本学期流水", icon: Clock },
+    { id: "shop", label: "累计兑换", helper: "全班跨学期记录", icon: Present }
 ]
 
+const session = useSessionStore()
 const cacheStore = useCacheStore()
+const canWrite = computed(() => session.canWrite && cacheStore.getActiveSemesterStatus() === 1)
+const welcome = computed(() => {
+    const className = cacheStore.getActiveClassName()
+    if (!className) return "创建班级，开始准备课堂"
+    const name = cacheStore.profile?.name?.trim()
+    return name ? `你好，${name} · ${className}` : className
+})
+const undoTarget = ref<LedgerRow | null>(null)
+const undoBusy = ref(false)
+function refreshAll() {
+    agentRefreshVersion.value++
+    void loadDashboardSummary()
+}
+async function confirmUndo() {
+    const row = undoTarget.value
+    const classId = currentClassId.value
+    const semester = currentSemesterId.value
+    if (row?.from !== 2 || !row.id || !classId || !semester || undoBusy.value || !canWrite.value || row.semester_id !== semester) return
+    undoTarget.value = null
+    undoBusy.value = true
+    try {
+        if (row.operation_id) await pointsManager.undoBatch(row.operation_id, classId, semester)
+        else await pointsManager.undoApply(row.id)
+        ElMessage.success("已撤回本次评分")
+    } catch {
+        ElMessage.error("撤回未确认，正在重新核对记录")
+    } finally {
+        undoBusy.value = false
+        if (classId === currentClassId.value && semester === currentSemesterId.value) refreshAll()
+    }
+}
 const currentClassId = computed<number | null>(() => cacheStore.getActiveClassId())
 const currentSemesterId = computed<number | null>(() => cacheStore.getActiveSemesterId())
 const agentRefreshVersion = ref(0)
@@ -146,6 +210,7 @@ async function loadDashboardSummary(): Promise<void> {
 
         const response = await dashboardApi.getStatistics({
             class_id: scope.classId,
+            semester_id: scope.semesterId ?? undefined,
         })
         if (!isCurrent()) return
         applyDashboardSummaryResponse(response.data)
@@ -176,6 +241,7 @@ const summaryItems = computed<SummaryItem[]>(() => {
 
 /** 监听班级与学期变化后重新加载首页数据。 */
 watch([() => cacheStore.profile?.id, currentClassId, currentSemesterId], async () => {
+    undoTarget.value = null
     await loadDashboardSummary()
 }, { immediate: true })
 </script>
@@ -183,8 +249,19 @@ watch([() => cacheStore.profile?.id, currentClassId, currentSemesterId], async (
 <style scoped>
 .dashboard-view {
     display: grid;
-    gap: 24px;
+    grid-template-columns: minmax(0,1fr);
+    gap: 16px;
 }
+.home-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(100px,1fr)); gap:10px; }
+.home-actions a, .dashboard-start {
+    padding:16px; display:flex; align-items:center; justify-content:center; gap:10px;
+    color:var(--ta-text); font-size:15px; font-weight:550; background:var(--ta-surface-solid);
+    border:1px solid var(--ta-line); border-radius:12px; text-decoration:none;
+}
+.home-actions a:hover { border-color:var(--ta-blue); }
+.home-actions svg { width:20px; color:var(--ta-blue); }
+.home-actions .quick-score { color:var(--ta-blue); }
+.quick-score svg { color:inherit; }
 
 .summary-grid {
     display: grid;
@@ -213,8 +290,7 @@ watch([() => cacheStore.profile?.id, currentClassId, currentSemesterId], async (
 }
 
 .summary-card {
-    min-height: 130px;
-    padding: 19px 22px;
+    padding: 13px 16px;
     position: relative;
     overflow: hidden;
     border: 1px solid var(--ta-line);
@@ -251,7 +327,7 @@ watch([() => cacheStore.profile?.id, currentClassId, currentSemesterId], async (
 .summary-card strong {
     display: block;
     margin-top: 4px;
-    font-size: 34px;
+    font-size: 24px;
     font-weight: 650;
     line-height: 1.15;
     letter-spacing: -0.025em;
@@ -280,6 +356,8 @@ watch([() => cacheStore.profile?.id, currentClassId, currentSemesterId], async (
 }
 
 @media (max-width: 760px) {
+    .home-actions { grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
+    .home-actions a { padding:12px 2px; flex-direction:column; font-size:13px; gap:5px; }
     .summary-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px;

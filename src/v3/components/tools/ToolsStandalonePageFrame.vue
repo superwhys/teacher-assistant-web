@@ -5,6 +5,7 @@
                 <i-ep-arrow-left aria-hidden="true" />
                 <span>返回工具列表</span>
             </RouterLink>
+            <ProjectionButton />
         </div>
         <div class="tools-standalone-page-frame__content" :class="`tools-standalone-page-frame__content--${contentWidth}`">
             <slot />
@@ -13,6 +14,7 @@
 </template>
 
 <script setup lang="ts">
+import ProjectionButton from "./ProjectionButton.vue"
 import { RouterLink } from "vue-router";
 
 defineOptions({ name: "ToolsStandalonePageFrame" })
@@ -44,6 +46,9 @@ withDefaults(defineProps<ToolsStandalonePageFrameProps>(), {
 
 .tools-standalone-page-frame__toolbar {
     display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
     align-items: center;
 }
 

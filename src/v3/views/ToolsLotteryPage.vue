@@ -15,36 +15,13 @@ defineOptions({ name: "ToolsLotteryPage" })
 
 <style scoped>
 .tools-lottery-page__content {
-    flex: 1 1 0;
-    height: 100%;
-    max-height: 100%;
-    min-height: 0;
+    flex: 1 0 auto;
     min-width: 0;
     display: flex;
-    overflow: hidden;
 }
 
 .tools-lottery-page__content :deep(.tools-lottery-workspace) {
     flex: 1;
-    height: 100%;
-    min-height: 0;
     min-width: 0;
-    overflow: hidden;
-}
-
-@media (max-width: 1080px) {
-    .tools-lottery-page__content {
-        flex: none;
-        height: auto;
-        max-height: none;
-        min-height: auto;
-        overflow: visible;
-    }
-
-    .tools-lottery-page__content :deep(.tools-lottery-workspace) {
-        height: auto;
-        max-height: none;
-        overflow: visible;
-    }
 }
 </style>

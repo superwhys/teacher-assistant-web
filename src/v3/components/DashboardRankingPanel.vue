@@ -25,7 +25,7 @@
                     {{ item.label }}
                 </button>
             </div>
-            <span class="ranking-filter__label">总积分</span>
+            <span class="ranking-filter__label">{{ rankingTimeRange === "weekly" ? "周一至周日 · 北京时间" : "规则净得分" }}</span>
         </div>
 
         <div v-if="rankingError" class="panel-status" role="alert">
@@ -43,7 +43,7 @@
 
         <div v-else-if="rankingPreview.length" class="preview-list" :aria-busy="rankingLoading">
             <p v-if="rankingLoading" class="panel-status" role="status">正在刷新排行榜…</p>
-            <article v-for="item in rankingPreview" :key="item.rank" class="preview-item">
+            <article v-for="item in rankingPreview" :key="item.id" class="preview-item">
                 <span class="preview-rank" :class="{ 'is-top': item.rank <= 3, 'is-first': item.rank === 1 }">
                     {{ String(item.rank).padStart(2, "0") }}
                 </span>
@@ -56,10 +56,8 @@
 
 <script setup lang="ts">
 import { pointsManager } from "@/managers/points"
-import { studentManager } from "@/managers/student"
 import { useCacheStore } from "@/stores/cacheStore"
 import type { RankingTimeRange, StudentRankingItem } from "@/types/points"
-import type { StudentDTO } from "@/types/student"
 import { computed, onBeforeUnmount, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 
@@ -72,6 +70,7 @@ interface DashboardRankingPanelProps {
 
 /** 定义排行榜列表项结构。 */
 interface PreviewItem {
+    id: number
     rank: number
     title: string
     value: string
@@ -88,7 +87,6 @@ const props = defineProps<DashboardRankingPanelProps>()
 const cacheStore = useCacheStore()
 const router = useRouter()
 const rankingTimeRange = ref<RankingTimeRange>(cacheStore.getPointsRankingTimeRange())
-const rankingStudents = ref<StudentDTO[]>([])
 const rankingPreviewResponse = ref<StudentRankingItem[]>([])
 const rankingLoading = ref(false)
 const rankingError = ref("")
@@ -100,32 +98,16 @@ const rankingTimeRangeOptions: RankingTimeRangeOption[] = [
     { value: "monthly", label: "月榜" }
 ]
 
-/** 返回学生 ID 到姓名的映射表。 */
-const studentIdNameMap = computed<Record<number, string>>(() => {
-    const map: Record<number, string> = {}
-
-    for (const student of rankingStudents.value) {
-        const id = student.id ?? 0
-        const name = student.name?.trim() ?? ""
-        if (!id || !name) {
-            continue
-        }
-        map[id] = name
-    }
-
-    return map
-})
-
 /** 返回排行榜预览展示数据。 */
 const rankingPreview = computed<PreviewItem[]>(() => {
     return rankingPreviewResponse.value.map((item, index) => {
         const rank = typeof item.rank === "number" ? item.rank : index + 1
         const studentId = item.student_id ?? 0
-        const studentName = studentIdNameMap.value[studentId] ?? `学生 ${rank}`
+        const studentName = item.student_name?.trim() || `学生 ${rank}`
         const score = typeof item.score === "number" ? item.score : 0
 
         return {
-            rank,
+            rank, id: studentId || index + 1,
             title: isRankingPreviewMasked.value ? getMaskedRankingText() : studentName,
             value: isRankingPreviewMasked.value ? getMaskedRankingText() : formatRankingValue(score)
         }
@@ -150,7 +132,7 @@ function toggleRankingPreviewMask(): void {
 
 /** 跳转到积分主页面查看完整排行榜。 */
 function goToPointsPage(): void {
-    void router.push("/points")
+    void router.push({path: "/points", query: {tab: "ranking", range: rankingTimeRange.value}})
 }
 
 /** 加载排行榜接口数据。 */
@@ -164,7 +146,7 @@ async function loadRankingPreview(): Promise<void> {
         && semesterId === props.currentSemesterId && userId === cacheStore.profile?.id && range === rankingTimeRange.value
     rankingError.value = ""
     if (!classId) {
-        rankingStudents.value = []
+
         rankingPreviewResponse.value = []
         rankingLoading.value = false
         return
@@ -172,12 +154,8 @@ async function loadRankingPreview(): Promise<void> {
 
     rankingLoading.value = true
     try {
-        const [students, response] = await Promise.all([
-            studentManager.list(classId),
-            pointsManager.getClassRanking({ class_id: classId, time_range: range, limit: 10 }),
-        ])
+        const response = await pointsManager.getClassRanking({ class_id: classId, time_range: range, limit: 10 })
         if (!isCurrent()) return
-        rankingStudents.value = students
         rankingPreviewResponse.value = response.items ?? []
     } catch (error) {
         if (!isCurrent()) return
@@ -195,7 +173,7 @@ watch(rankingTimeRange, (value) => {
 
 /** 监听班级与学期变化后重新加载排行榜数据。 */
 watch(() => [cacheStore.profile?.id, props.activeClassId, props.currentSemesterId, rankingTimeRange.value], async () => {
-    rankingStudents.value = []
+
     rankingPreviewResponse.value = []
     await loadRankingPreview()
 }, { immediate: true })

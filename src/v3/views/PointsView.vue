@@ -1,33 +1,26 @@
 <template>
     <div class="points-view">
-        <PageHeader eyebrow="POINTS CENTER" title="积分中心"
-            :description="session.isCommonSubscription ? '管理课堂积分规则，查看和撤回积分记录。' : '管理课堂积分规则，查看积分记录与学生排行。'" />
-        <section class="metrics-grid">
-            <article class="metric-card metric-card--blue">
-                <span>积分规则组</span>
-                <strong>{{ hasLoadedRuleGroups ? ruleGroups.length : "--" }}</strong>
-                <small>{{ canMutatePoints ? "支持直接新增、编辑、删除" : "当前仅可查看积分规则" }}</small>
-            </article>
-
-            <article class="metric-card metric-card--gold">
-                <span>积分项总数</span>
-                <strong>{{ hasLoadedRuleGroups ? totalRuleCount : "--" }}</strong>
-                <small>{{ hasLoadedRuleGroups ? `${plusRuleCount} 个加分项 / ${minusRuleCount} 个扣分项` : "等待加载积分规则" }}</small>
-            </article>
-
-            <article class="metric-card metric-card--green">
-                <span>积分记录</span>
-                <strong>{{ hasLoadedHistoryRecords ? historyTotal : "--" }}</strong>
-                <small>{{ hasLoadedHistoryRecords ? latestRecordSummary : "点击历史记录后加载" }}</small>
-            </article>
-        </section>
-
+        <PageHeader title="积分中心" :description="activeContentTab === 'rules' ? rulesDescription : activeClassName">
+            <template #actions>
+                <RouterLink v-if="canMutatePoints && (activeContentTab !== 'records' || !filters.semester) && session.canAccess('/students/classroom')" class="primary-button" to="/students/classroom">
+                    <i-ep-monitor aria-hidden="true" />快速评分
+                </RouterLink>
+            </template>
+        </PageHeader>
+        <nav class="points-tabs" aria-label="积分功能">
+            <RouterLink v-for="tab in tabs" :key="tab.key" :to="{path: '/points', query: {tab: tab.key}}"
+                :aria-current="activeContentTab === tab.key ? 'page' : undefined">{{ tab.label }}</RouterLink>
+        </nav>
+        <div v-if="!hasActiveClass" class="points-view__notice">请先在学生管理创建班级。</div>
+        <div v-if="filters.semester && activeContentTab === 'records'" class="points-view__notice">
+            正在只读查看历史学期，不影响其他页面。
+        </div>
         <div v-if="isArchivedSemester" class="points-view__notice">
             <i-ep-warning-filled class="points-view__notice-icon" />
             <span>当前为归档学期，仅支持查看积分数据，不支持继续加分、扣分、导入和规则维护。</span>
         </div>
 
-        <PointsRulesManagePanel :can-mutate-points="canMutatePoints" :has-active-class="hasActiveClass"
+        <PointsRulesManagePanel v-if="activeContentTab === 'rules'" :highlight-id="Number(route.query.rule)" @preference="changePreference" :can-mutate-points="canMutatePoints" :has-active-class="hasActiveClass"
             :rule-groups="ruleGroups" :rule-groups-loading="ruleGroupsLoading" :selected-rule-group="selectedRuleGroup"
             :rule-groups-error="ruleGroupsError" @retry="loadRuleGroups"
             :selected-rule-group-id="selectedRuleGroupId" :selected-rule-group-rules="selectedRuleGroupRules"
@@ -36,8 +29,8 @@
             @import-items="handleOpenImportItemsDialog" @import-records="handleOpenImportRecordsDialog"
             @open-export="handleOpenExportDialog" @update:selected-rule-group-id="selectedRuleGroupId = $event" />
 
-        <PointsContentPanel :show-ranking="!session.isCommonSubscription" :active-content-tab="activeContentTab" :active-ranking-tab="activeRankingTab"
-            :can-mutate-points="canMutatePoints" :can-undo-record="canUndoRecord"
+        <PointsContentPanel v-if="activeContentTab === 'ranking' || activeContentTab === 'records'" :show-shop="!filters.semester && session.canAccess('/shop')" :history-total="historyTotal" :active-content-tab="activeContentTab" :active-ranking-tab="activeRankingTab"
+            :can-mutate-points="canUndoHistory" :can-undo-record="canUndoRecord"
             :get-record-source-label="getRecordSourceLabel" :get-record-time-label="getRecordTimeLabel"
             :history-keyword="historyKeyword" :history-page="historyPage" :history-page-count="historyPageCount"
             :history-records="historyRecords" :history-sign="historySign" :history-sign-options="historySignOptions"
@@ -47,18 +40,38 @@
             :records-loading="recordsLoading || (pageLoading && activeContentTab === 'records')" :rule-options="flatRules"
             :selected-ranking-rule-id="selectedRankingRuleId" @go-next-history-page="goToNextHistoryPage"
             @go-prev-history-page="goToPrevHistoryPage" @refresh-records="loadHistoryRecords"
-            @select-content-tab="handleSelectContentTab" @select-history-sign="handleSelectHistorySign"
-            @select-ranking-tab="handleSelectRankingTab" @undo-latest-record="undoLatestRecord"
-            @undo-record="undoRecord" @update:history-keyword="historyKeyword = $event"
+            @select-history-sign="handleSelectHistorySign"
+            @select-ranking-tab="handleSelectRankingTab"
+            @undo-record="requestUndo" @update:history-keyword="historyKeyword = $event"
             @update:ranking-time-range="rankingTimeRange = $event"
-            @update:selected-ranking-rule-id="selectedRankingRuleId = $event" />
+            @update:selected-ranking-rule-id="selectedRankingRuleId = $event">
+            <template #actions>
+                <button v-if="canImportExport" type="button" class="ghost-button" :disabled="!currentQuery" aria-label="导出筛选结果" @click="handleOpenExportDialog">
+                    <i-ep-download aria-hidden="true" />导出
+                </button>
+            </template>
+            <template #filters>
+                <LedgerFilters v-if="activeClassId && currentSemesterId" v-model="filters" :class-id="activeClassId" :semester-id="currentSemesterId"
+                    :student-name="historyRecords.find(record => record.student_id === filters.student)?.student_name"
+                    :rules="flatRules" :groups="studentGroupOptions" :allow-shop="session.canAccess('/shop')" @reset="resetFilters" />
+                <p v-if="!currentQuery" role="alert">请选择有效的起止日期。</p>
+                <button v-if="latestRule" type="button" class="latest-undo" @click="requestUndo(latestRule)">
+                    <i-ep-refresh-left aria-hidden="true" />撤回最近评分 · {{ undoLabel(latestRule) }}
+                </button>
+            </template>
+        </PointsContentPanel>
+        <ActivityPanel v-if="activeContentTab === 'analysis' && activeClassId && currentSemesterId"
+            :class-id="activeClassId" :semester-id="currentSemesterId" :refresh="analysisVersion" />
+        <StudentsConfirmDialog :model-value="!!undoTarget" title="确认撤回评分"
+            :description="undoTarget?.collection_task_id ? '撤回后，作业清单将同步标记奖励已撤回。' : '仅撤回下方这次操作，其他记录不受影响。'"
+            :message="undoTarget ? undoLabel(undoTarget) : ''" confirm-text="确认撤回" @confirm="confirmUndo" @update:model-value="!$event && (undoTarget = null)" />
 
         <PointsImportItemsDialog v-model="importItemsDialogVisible" @changed="handleRulesChanged" />
 
         <PointsImportRecordsDialog v-model="importRecordsDialogVisible"
             :active-class-id="canMutatePoints ? activeClassId : null" @changed="handleRecordsChanged" />
 
-        <PointsExportDialog v-model="exportDialogVisible" :active-class-id="canImportExport ? activeClassId : null"
+        <PointsExportDialog v-model="exportDialogVisible" :filters="activeContentTab === 'records' ? currentQuery ?? undefined : undefined" :active-class-id="canImportExport ? activeClassId : null"
             :active-class-name="activeClassName" :group-options="studentGroupOptions" :rule-options="flatRules" />
 
         <PointsRuleGroupDialog v-model="groupDialogVisible" :initial-name="groupForm.name"
@@ -73,10 +86,11 @@
 </template>
 
 <script setup lang="ts">
+import { useAgentPage } from '@/v3/composables/useAgentPage'
 import PageHeader from "@/components/common/PageHeader.vue";
 import { useBusinessAccess } from "@/composables/useBusinessAccess";
 import { pointsManager } from "@/managers/points";
-import { studentManager } from "@/managers/student";
+import { groupsWithMembers, studentManager } from "@/managers/student";
 import { useCacheStore } from "@/stores/cacheStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import type {
@@ -90,7 +104,9 @@ import type { StudentGroupDTO } from "@/types/student";
 import { formatChineseDateTime } from "@/utils/date";
 import { AGENT_ACTION_SUCCEEDED_EVENT, type AgentActionSucceededDetail } from "@/utils/agentEvents";
 import { ElMessage } from "element-plus";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { ledgerFilter, ledgerQuery, undoLabel } from "@/utils/ledger"
+import StudentsConfirmDialog from "@/v3/components/students/StudentsConfirmDialog.vue"
 import { useRoute } from "vue-router";
 import PointsDeleteConfirmDialog from "@/v3/components/points/PointsDeleteConfirmDialog.vue";
 import PointsContentPanel from "@/v3/components/points/PointsContentPanel.vue";
@@ -102,6 +118,8 @@ import PointsRuleItemDialog from "@/v3/components/points/PointsRuleItemDialog.vu
 import PointsRulesManagePanel from "@/v3/components/points/PointsRulesManagePanel.vue";
 
 defineOptions({ name: "PointsView" })
+const LedgerFilters = defineAsyncComponent(() => import("@/v3/components/points/LedgerFilters.vue"))
+const ActivityPanel = defineAsyncComponent(() => import("@/v3/components/ActivityPanel.vue"))
 
 /** 定义排行榜时间范围选项。 */
 interface RankingRangeOption {
@@ -132,8 +150,7 @@ interface RankingDisplayItem {
     scoreLabel: string
 }
 
-/** 定义积分页底部内容区域页签。 */
-type PointsContentTab = "ranking" | "records"
+type PointsContentTab = "ranking" | "records" | "rules" | "analysis"
 
 /** 定义规则组表单结构。 */
 interface RuleGroupFormState {
@@ -197,19 +214,39 @@ const groupDialogVisible = ref(false)
 const ruleDialogVisible = ref(false)
 const deleteDialogVisible = ref(false)
 
-const selectedRuleGroupId = ref<number>(0)
+const selectedRuleGroupId = ref<number>(Number(route.query.group) || 0)
 const selectedRankingRuleId = ref<number>(0)
-const selectedContentTab = ref<PointsContentTab>(route.query.tab === "records" ? "records" : cacheStore.getPointsContentTab())
+const tabs = computed(() => [
+    { key: "records", label: "积分记录" },
+    ...(!session.isCommonSubscription ? [{ key: "ranking", label: "排行榜" }] : []),
+    ...(!session.isCommonSubscription && session.canAccess('/dashboard') ? [{ key: "analysis", label: "数据分析" }] : []),
+    { key: "rules", label: "规则管理" },
+])
+function requestedTab(): PointsContentTab {
+    const tab = route.query.tab
+    if (tab === "rules" || tab === "records" || tab === "ranking" || tab === "analysis") return tab
+    return cacheStore.getPointsContentTab()
+}
+const selectedContentTab = ref<PointsContentTab>(requestedTab())
 const activeContentTab = computed<PointsContentTab>({
-    get: () => session.isCommonSubscription ? "records" : selectedContentTab.value,
-    set: (tab) => { if (!session.isCommonSubscription) selectedContentTab.value = tab }
+    get: () => {
+        if (selectedContentTab.value === "rules") return "rules"
+        if (session.isCommonSubscription || (selectedContentTab.value === "analysis" && !session.canAccess("/dashboard"))) return "records"
+        return selectedContentTab.value
+    },
+    set: (tab) => { selectedContentTab.value = tab },
 })
-const activeRankingTab = ref<"total" | "item">(cacheStore.getPointsRankingTab())
+const activeRankingTab = ref<"total" | "item">(route.query.tab === "ranking" ? "total" : cacheStore.getPointsRankingTab())
 const rankingTimeRange = ref<RankingTimeRange>(cacheStore.getPointsRankingTimeRange())
+const analysisVersion = ref(0)
+const undoTarget = ref<PointsApplyRecord | null>(null)
+const currentSemesterId = computed(() => cacheStore.getActiveSemesterId())
+const filters = ref(ledgerFilter())
+useAgentPage(() => activeContentTab.value === "records" ? { student: filters.value.student, semester: filters.value.semester } : undefined)
 const historyKeyword = ref("")
 const historySign = ref<"all" | "plus" | "minus">("all")
 const historyPage = ref(1)
-const historyPageSize = 6
+const historyPageSize = 12
 const historyTotal = ref(0)
 const groupDialogMode = ref<"create" | "edit">("create")
 const ruleDialogMode = ref<"create" | "edit">("create")
@@ -247,6 +284,38 @@ const activeSemesterStatus = computed<number | null>(() => cacheStore.getActiveS
 const hasActiveClass = computed<boolean>(() => typeof activeClassId.value === "number")
 const isArchivedSemester = computed<boolean>(() => hasActiveClass.value && activeSemesterStatus.value === 2)
 const canMutatePoints = computed<boolean>(() => canWrite.value && hasActiveClass.value && !isArchivedSemester.value)
+
+const currentQuery = computed(() => ledgerQuery(filters.value, historyKeyword.value, historySign.value, currentSemesterId.value))
+const canUndoHistory = computed(() => canMutatePoints.value && !filters.value.semester && !recordsLoading.value && !recordsError.value && !!currentQuery.value)
+const latestRule = computed(() => historyPage.value === 1 && canUndoHistory.value
+    ? historyRecords.value.find(row => row.from === 2 && canUndoRecord(row)) : undefined)
+
+function resetFilters() {
+    filters.value = ledgerFilter()
+    historyKeyword.value = ""
+    historySign.value = "all"
+    historyPage.value = 1
+}
+
+function readLink() {
+    selectedContentTab.value = requestedTab()
+    if (route.query.tab === "ranking") {
+        activeRankingTab.value = "total"
+        const range = route.query.range
+        if (range === "weekly" || range === "monthly" || range === "all") rankingTimeRange.value = range
+    }
+    if (route.query.tab === "rules" && route.query.group) selectedRuleGroupId.value = Number(route.query.group)
+    if (route.query.tab === "records") {
+        resetFilters()
+        filters.value.student = Number(route.query.student) || 0
+        filters.value.source = Number(route.query.source) || 0
+        if (route.query.period === "today" || route.query.period === "week" || route.query.period === "month") {
+            filters.value.period = route.query.period
+        }
+    }
+}
+
+watch(() => route.query, readLink)
 
 const flatRules = computed<FlatRuleItem[]>(() => {
     return ruleGroups.value.flatMap((group) => {
@@ -295,7 +364,7 @@ const studentGroupOptions = computed(() => {
         .map((group) => ({
             id: toNumber(group.id, 0),
             name: group.name?.trim() || "未命名分组",
-            count: group.students?.length ?? 0
+            count: group.students?.length
         }))
         .filter((group) => group.id > 0)
 })
@@ -322,16 +391,9 @@ const rankingItems = computed<RankingDisplayItem[]>(() => {
     return []
 })
 
-const latestRecordSummary = computed<string>(() => {
-    const latestRecord = historyRecords.value[0]
-    if (!latestRecord) {
-        return "还没有课堂积分记录"
-    }
-
-    const studentName = latestRecord.student_name?.trim() || "未知学生"
-    const ruleName = latestRecord.rule_desc?.trim() || "规则记录"
-    return `${studentName} · ${ruleName}`
-})
+const rulesDescription = computed(() => hasLoadedRuleGroups.value
+    ? `${ruleGroups.value.length} 个规则组 · ${totalRuleCount.value} 个积分项（加分 ${plusRuleCount.value} / 扣分 ${minusRuleCount.value}）`
+    : "管理课堂评分规则")
 
 const historyPageCount = computed<number>(() => {
     return Math.max(1, Math.ceil(historyTotal.value / historyPageSize))
@@ -342,7 +404,7 @@ const deleteTargetName = computed<string>(() => {
         return selectedRuleGroup.value?.name?.trim() || "当前规则组"
     }
 
-    return selectedRuleGroupRules.value.find((rule) => toNumber(rule.id, 0) === pendingDeleteRuleId.value)?.name?.trim()
+    return flatRules.value.find(rule => rule.id === pendingDeleteRuleId.value)?.name?.trim()
         || "当前积分项"
 })
 
@@ -403,9 +465,9 @@ function getRecordSourceLabel(record: PointsApplyRecord): string {
         return "商城"
     }
     if (source === 2) {
-        return "积分规则"
+        return record.collection_task_id ? "作业奖励" : "积分规则"
     }
-    return "课堂记录"
+    return source === 3 ? "导入" : "课堂记录"
 }
 
 /** 获取积分记录的时间展示文本。 */
@@ -429,11 +491,11 @@ function getRecordTimeLabel(record: PointsApplyRecord): string {
 
 /** 判断指定积分记录是否允许撤回。 */
 function canUndoRecord(record: PointsApplyRecord): boolean {
-    if (!canMutatePoints.value || recordMutationLoading.value) {
+    if (!canUndoHistory.value || recordMutationLoading.value || (record.semester_id && record.semester_id !== currentSemesterId.value)) {
         return false
     }
 
-    return toNumber(record.from, 0) !== 1 && toNumber(record.id, 0) > 0
+    return (record.from === 2 || record.from === 3) && toNumber(record.id, 0) > 0
 }
 
 /** 重置积分页延迟加载状态。 */
@@ -482,7 +544,9 @@ async function loadStudentGroups(): Promise<void> {
     }
 
     try {
-        studentGroups.value = await studentManager.listGroups(activeClassId.value)
+        const id = activeClassId.value
+        const list = await studentManager.listGroups(id)
+        if (id === activeClassId.value) studentGroups.value = list
     } catch (error) {
         console.error("加载学生分组失败", error)
         studentGroups.value = []
@@ -554,8 +618,7 @@ async function loadRankingData(): Promise<void> {
             const response = await pointsManager.getRuleRanking({
                 class_id: scope.classId,
                 rule_id: scope.ruleId,
-                time_range: scope.range,
-                limit: 10
+                time_range: scope.range
             })
             if (!isCurrent()) return
             ruleRankingItems.value = response.items ?? []
@@ -566,8 +629,7 @@ async function loadRankingData(): Promise<void> {
 
         const response = await pointsManager.getClassRanking({
             class_id: scope.classId,
-            time_range: scope.range,
-            limit: 10
+            time_range: scope.range
         })
         if (!isCurrent()) return
         totalRankingItems.value = response.items ?? []
@@ -587,11 +649,11 @@ async function loadHistoryRecords(): Promise<void> {
     const requestId = ++historyRequestId
     const scope = {
         userId: cacheStore.profile?.id, classId: activeClassId.value, semesterId: cacheStore.getActiveSemesterId(),
-        keyword: historyKeyword.value.trim(), sign: historySign.value, page: historyPage.value,
+        query: currentQuery.value, page: historyPage.value,
     }
     const isCurrent = () => requestId === historyRequestId && scope.userId === cacheStore.profile?.id
         && scope.classId === activeClassId.value && scope.semesterId === cacheStore.getActiveSemesterId()
-        && scope.keyword === historyKeyword.value.trim() && scope.sign === historySign.value && scope.page === historyPage.value
+        && scope.query === currentQuery.value && scope.page === historyPage.value
     const scopeKey = JSON.stringify(scope)
     if (historyScope !== scopeKey) {
         historyScope = scopeKey
@@ -600,7 +662,7 @@ async function loadHistoryRecords(): Promise<void> {
         hasLoadedHistoryRecords.value = false
     }
     recordsError.value = ""
-    if (!scope.classId) {
+    if (!scope.classId || !scope.query) {
         historyRecords.value = []
         historyTotal.value = 0
         recordsLoading.value = false
@@ -611,8 +673,7 @@ async function loadHistoryRecords(): Promise<void> {
     try {
         const response = await pointsManager.listApplyRecords({
             class_id: scope.classId,
-            name: scope.keyword || undefined,
-            type: scope.sign === "plus" ? 1 : (scope.sign === "minus" ? 2 : undefined),
+            ...scope.query,
             offset: (scope.page - 1) * historyPageSize,
             limit: historyPageSize
         })
@@ -675,7 +736,7 @@ async function ensureActiveContentData(): Promise<void> {
         return
     }
 
-    await ensureActiveRankingData()
+    if (activeContentTab.value === "ranking") await ensureActiveRankingData()
 }
 
 /** 刷新积分页的全部基础数据。 */
@@ -695,7 +756,7 @@ async function refreshPointsPage(): Promise<void> {
 
     pageLoading.value = true
     try {
-        await loadRuleGroups()
+        await Promise.all([loadRuleGroups(), session.supportsStudentGroups && !session.isCommonSubscription ? loadStudentGroups() : Promise.resolve()])
         if (requestId !== pageRequestId) return
         await ensureActiveContentData()
     } finally {
@@ -741,17 +802,28 @@ async function handleOpenExportDialog(): Promise<void> {
         return
     }
 
-    await loadStudentGroups()
     exportDialogVisible.value = true
+    const classId = activeClassId.value
+    const groups = studentGroups.value
+    if (classId && groups.length && session.canAccess("/students")) {
+        try {
+            const members = await studentManager.list(classId)
+            if (classId === activeClassId.value && groups === studentGroups.value) studentGroups.value = groupsWithMembers(groups, members)
+        } catch { /* 分组名称可用时仍可按组导出。 */ }
+    }
 }
 
-/** 切换积分页底部内容面板。 */
-function handleSelectContentTab(tab: PointsContentTab): void {
-    if (activeContentTab.value === tab) {
-        return
+async function changePreference(rule: Rule, changes: Partial<Rule>) {
+    if (!canMutatePoints.value || !allowWrite() || !rule.id || ruleMutationLoading.value) return
+    ruleMutationLoading.value = true
+    try {
+        await pointsManager.updateRule(rule.id, changes)
+        await loadRuleGroups()
+    } catch {
+        ElMessage.error("未能更新规则，请重新加载")
+    } finally {
+        ruleMutationLoading.value = false
     }
-
-    activeContentTab.value = tab
 }
 
 /** 切换排行榜展示类型。 */
@@ -924,11 +996,9 @@ async function saveRule(formValue: RuleFormSubmitPayload): Promise<void> {
             ElMessage.success("已新增积分项")
         } else {
             await pointsManager.updateRule(ruleForm.value.id, {
-                rule_id: ruleForm.value.id,
                 name: ruleName,
                 points: formValue.points,
-                type,
-                icon: ""
+                type
             })
             ElMessage.success("已保存积分项")
         }
@@ -1020,6 +1090,7 @@ async function handleRulesChanged(): Promise<void> {
 
 /** 处理积分记录变化后的刷新逻辑。 */
 async function handleRecordsChanged(): Promise<void> {
+    analysisVersion.value++
     markRankingDirty()
     markHistoryDirty()
 
@@ -1047,6 +1118,7 @@ onBeforeUnmount(() => {
     historyRequestId += 1
     ruleGroupsRequestId += 1
     pageRequestId += 1
+    if (historyKeywordTimer) window.clearTimeout(historyKeywordTimer)
 })
 
 /** 处理积分记录类型切换。 */
@@ -1071,60 +1143,35 @@ function goToNextHistoryPage(): void {
     historyPage.value += 1
 }
 
-/** 撤回指定积分记录。 */
-async function undoRecord(record: PointsApplyRecord): Promise<void> {
-    if (!allowWrite()) return
-    const recordId = toNumber(record.id, 0)
-    if (!recordId || !canUndoRecord(record)) {
-        return
-    }
-
-    recordMutationLoading.value = true
-    try {
-        await pointsManager.undoApply(recordId)
-        ElMessage.success("已撤回该条记录")
-        await handleRecordsChanged()
-    } catch (error) {
-        console.error("撤回积分记录失败", error)
-        ElMessage.error("撤回失败")
-    } finally {
-        recordMutationLoading.value = false
-    }
+/** 确认后只撤回弹窗显示的流水，新的评分不会改变撤回目标。 */
+function requestUndo(record: PointsApplyRecord) {
+    if (canUndoRecord(record)) undoTarget.value = { ...record }
 }
 
-/** 撤回最近一次积分规则操作。 */
-async function undoLatestRecord(): Promise<void> {
-    if (!allowWrite()) return
-    if (!canMutatePoints.value || !activeClassId.value) {
-        ElMessage.warning("当前状态不支持撤回积分记录")
-        return
-    }
-
+async function confirmUndo() {
+    const record = undoTarget.value
+    const classId = activeClassId.value
+    const semesterId = currentSemesterId.value
+    if (!record?.id || !classId || !semesterId || !allowWrite() || !canUndoRecord(record)) return
     recordMutationLoading.value = true
+    undoTarget.value = null
     try {
-        const response = await pointsManager.listApplyRecords({
-            class_id: activeClassId.value,
-            offset: 0,
-            limit: 1
-        })
-        const latestRecordId = toNumber(response.items?.[0]?.id, 0)
-        if (!latestRecordId) {
-            ElMessage.info("没有可撤回的记录")
-            return
+        if (record.operation_id) await pointsManager.undoBatch(record.operation_id, classId, semesterId)
+        else await pointsManager.undoApply(record.id)
+        if (classId !== activeClassId.value || semesterId !== currentSemesterId.value) return
+        ElMessage.success("已撤回本次操作")
+        await handleRecordsChanged()
+    } catch {
+        if (classId === activeClassId.value && semesterId === currentSemesterId.value) {
+            ElMessage.error("撤回未确认，正在重新核对记录")
+            await handleRecordsChanged()
         }
-
-        await pointsManager.undoApply(latestRecordId)
-        ElMessage.success("已撤回最近一次记录")
-        await handleRecordsChanged()
-    } catch (error) {
-        console.error("撤回最近一次积分记录失败", error)
-        ElMessage.error("撤回失败")
     } finally {
         recordMutationLoading.value = false
     }
 }
 
-watch([() => cacheStore.profile?.id, activeClassId, () => cacheStore.getActiveSemesterId()], async () => {
+watch([() => cacheStore.profile?.id, activeClassId, () => cacheStore.getActiveSemesterId()], async (_, previous) => {
     studentGroups.value = []
     ruleGroups.value = []
     totalRankingItems.value = []
@@ -1138,9 +1185,10 @@ watch([() => cacheStore.profile?.id, activeClassId, () => cacheStore.getActiveSe
     rankingScope = ""
     historyScope = ""
     resetDeferredLoadState()
-    historyKeyword.value = ""
-    historySign.value = "all"
-    historyPage.value = 1
+    undoTarget.value = null
+    exportDialogVisible.value = false
+    resetFilters()
+    if (!previous.length) readLink()
     await refreshPointsPage()
 }, { immediate: true })
 
@@ -1174,12 +1222,15 @@ watch(selectedRankingRuleId, async () => {
 })
 
 watch(activeContentTab, async () => {
-    cacheStore.setPointsContentTab(activeContentTab.value)
+    if (activeContentTab.value === "ranking" || activeContentTab.value === "records") cacheStore.setPointsContentTab(activeContentTab.value)
     await ensureActiveContentData()
 })
 
 let historyKeywordTimer: number | null = null
 watch(historyKeyword, () => {
+    historyRequestId++
+    historyRecords.value = []
+    recordsLoading.value = false
     historyPage.value = 1
     if (historyKeywordTimer) {
         window.clearTimeout(historyKeywordTimer)
@@ -1193,6 +1244,13 @@ watch(historyKeyword, () => {
         void loadHistoryRecords()
     }, 280)
 })
+
+watch(filters, async () => {
+    undoTarget.value = null
+    markHistoryDirty()
+    if (historyPage.value !== 1) historyPage.value = 1
+    else if (activeContentTab.value === "records") await loadHistoryRecords()
+}, { deep: true })
 
 watch([historySign, historyPage], async () => {
     markHistoryDirty()
@@ -1209,50 +1267,11 @@ watch([historySign, historyPage], async () => {
     gap: 20px;
 }
 
-.metrics-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
-}
-
-.metric-card {
-    min-height: 112px;
-    padding: 19px 22px;
-    position: relative;
-    overflow: hidden;
-    border: 1px solid var(--ta-line);
-    border-radius: var(--ta-radius-medium);
-    background: var(--ta-surface-solid);
-    box-shadow: var(--ta-shadow-1);
-}
-
-.metric-card span,
-.metric-card strong,
-.metric-card small {
-    position: relative;
-    z-index: 1;
-    display: block;
-}
-
-.metric-card span {
-    color: var(--ta-text-tertiary);
-    font-size: 13px;
-}
-
-.metric-card strong {
-    margin-top: 8px;
-    font-size: 28px;
-    line-height: 1;
-    letter-spacing: -0.025em;
-    font-variant-numeric: tabular-nums;
-}
-
-.metric-card small {
-    margin-top: 9px;
-    color: var(--ta-text-secondary);
-    font-size: 13px;
-    line-height: 1.4;
-}
+.points-tabs { display:flex; gap:5px; padding:4px; border-radius:11px; border:1px solid var(--ta-line); background:var(--ta-surface-solid); width:fit-content; }
+.points-tabs a { padding:11px 18px; color:var(--ta-text-secondary); text-decoration:none; font-size:14px; border-radius:8px; }
+.points-tabs a[aria-current=page] { background:var(--ta-blue-soft); color:var(--ta-blue); font-weight:600; }
+.latest-undo { display:flex; align-items:center; gap:6px; text-align:left; background:var(--ta-surface-muted); color:var(--ta-blue); border:0; padding:10px; border-radius:9px; font-size:13px; cursor:pointer; overflow-wrap:anywhere; }
+.latest-undo svg { width:16px; flex:none; }
 
 .points-view__notice {
     min-height: 44px;
@@ -1274,21 +1293,9 @@ watch([historySign, historyPage], async () => {
 }
 
 @media (max-width: 660px) {
-    .metrics-grid {
-        gap: 8px;
-    }
-
-    .metric-card {
-        min-height: 104px;
-        padding: 13px;
-    }
-
-    .metric-card strong {
-        font-size: 25px;
-    }
-
-    .metric-card small {
-        font-size: 11px;
-    }
+    .points-view { gap:10px; grid-template-columns:minmax(0,1fr); }
+    .points-tabs { width:100%; gap:2px; }
+    .points-tabs a { flex:1; font-size:13px; padding:12px 0; text-align:center; }
+    .latest-undo { min-height:44px; }
 }
 </style>

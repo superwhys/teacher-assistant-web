@@ -138,6 +138,21 @@ button:disabled {
   box-shadow: 0 0 0 3px var(--ta-blue-soft), inset 0 0 0 1px var(--ta-blue) !important;
 }
 
+.el-select__popper {
+  width: max-content;
+}
+
+.el-select__popper .el-select-dropdown__item {
+  min-width: 100%;
+  max-width: calc(100vw - 64px);
+  height: auto;
+  padding-block: 7px;
+  line-height: 20px;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
 .el-button {
   border-radius: var(--ta-radius-small);
   font-weight: 500;

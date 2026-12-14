@@ -55,7 +55,9 @@ export default defineConfig(({ mode }) => ({
         manualChunks(id) {
           if (id.includes('commonjsHelpers')) return 'vendor';
           if (id.includes('node_modules')) {
-            if (id.includes('/pdfmake/')) return 'pdf-export';
+            if (id.includes('/pdfmake/') || id.includes('/fflate/')) return 'pdf-export';
+            if (id.includes('/pinyin-pro/')) return 'pinyin';
+            if (id.includes('/markdown-it/')) return 'agent-markdown';
             if (id.includes('/element-plus/')) return 'element-plus';
             if (id.includes('@element-plus/icons-vue')) return 'element-plus';
             if (id.includes('/vue-router/')) return 'vue-vendor';

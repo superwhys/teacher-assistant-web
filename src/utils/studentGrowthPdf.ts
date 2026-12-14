@@ -91,22 +91,85 @@ export function growthReportPdfDefinition(report: GrowthReport): TDocumentDefini
     }
 }
 
-/** 导出时才加载排版库和本站中文字体，报告内容始终在浏览器本地处理。 */
-export async function downloadGrowthReportPdf(report: GrowthReport, options: {
+// 家长版只用本人本期统计，不带流水编号、其他学生、教师私人观察或未审阅的 AI 解读。
+export function familyReportDefinition(report: GrowthReport): TDocumentDefinitions {
+    const { student_name, class_name, from, to, summary, rules } = report
+    const content: Content[] = [
+        { text: class_name, style: 'caption' },
+        { text: student_name + '的课堂小记', style: 'title' },
+        { text: from + ' 至 ' + to, margin: [0, 8, 0, 24] },
+        { text: summary.records
+            ? `这段时间，我们在 ${summary.recorded_days} 天里记录了 ${student_name} 的课堂表现，共有 ${summary.awarded_count} 次鼓励和 ${summary.deducted_count} 次提醒。`
+            : '这个周期还没有记录，欢迎与老师交流孩子最近的课堂表现。', lineHeight: 1.5 },
+    ]
+    for (const kind of [1,2]) {
+        const items = rules.filter(r => r.type === kind && r.count > 0).sort((a,b) => b.count - a.count).slice(0, 3)
+        if (!items.length) continue
+        content.push(section(kind === 1 ? '收到的鼓励' : '一起留意的地方'))
+        for (const item of items) content.push({ text: item.rule_name + '　' + item.count + ' 次', margin: [0, 4, 0, 4] })
+    }
+    content.push({ text: '以上内容仅摘自本期课堂记录。欢迎和孩子聊一聊，哪一次尝试最让自己开心。', style: 'caption', margin: [0, 28, 0, 0] })
+    return {
+        info: { title: student_name + '的课堂小记' }, pageSize: 'A4', pageMargins: [54, 64, 54, 64],
+        defaultStyle: { font: 'NotoSansSC', fontSize: 13, lineHeight: 1.35, color: '#243d31' },
+        styles: {
+            title: { fontSize: 25, margin: [0, 10, 0, 0] },
+            section: { fontSize: 17, margin: [0, 24, 0, 8], color: '#236352' },
+            caption: { fontSize: 11, color: '#53695f' },
+        },
+        content,
+    }
+}
+
+interface PdfOptions {
     signal: AbortSignal
     canDownload: () => boolean
-}): Promise<void> {
-    const assertActive = () => {
-        if (options.signal.aborted || !options.canDownload()) throw new DOMException('Export canceled', 'AbortError')
-    }
-    assertActive()
+    family?: boolean
+}
+
+function assertActive(options: PdfOptions) {
+    if (options.signal.aborted || !options.canDownload()) throw new DOMException('Export canceled', 'AbortError')
+}
+
+/** 导出时才加载排版库和本站中文字体，报告内容始终在浏览器本地处理。 */
+async function renderReport(report: GrowthReport, options: PdfOptions) {
+    assertActive(options)
     const { default: pdfMake } = await import('pdfmake/build/pdfmake')
-    assertActive()
+    assertActive(options)
     const font = new URL(`${import.meta.env.BASE_URL}fonts/NotoSansSC-Regular.ttf`, window.location.href).href
     pdfMake.addFonts({ NotoSansSC: { normal: font, bold: font, italics: font, bolditalics: font } })
-    const filename = `${report.student_name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')}_成长报告_${report.from}_${report.to}.pdf`
-    const blob = await pdfMake.createPdf(growthReportPdfDefinition(report)).getBlob()
-    assertActive()
+    const title = options.family ? '课堂小记' : '成长报告'
+    const filename = `${safeName(report.student_name)}_${title}_${report.from}_${report.to}.pdf`
+    const definition = options.family ? familyReportDefinition(report) : growthReportPdfDefinition(report)
+    const blob = await pdfMake.createPdf(definition).getBlob()
+    assertActive(options)
+    return { blob, filename }
+}
+
+const safeName = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0,60)
+
+export async function downloadGrowthReportPdf(report: GrowthReport, options: PdfOptions): Promise<void> {
+    const { blob, filename } = await renderReport(report, options)
+    assertActive(options)
+    download(blob, filename)
+}
+
+export async function downloadClassReports(reports: GrowthReport[], options: PdfOptions, progress: (count: number) => void) {
+    if (!reports.length) throw new Error('请先选择学生')
+    const { zipSync } = await import('fflate')
+    const files: Record<string, Uint8Array> = {}
+    for (const [index, report] of reports.entries()) {
+        const { blob, filename } = await renderReport(report, options)
+        files[(index + 1).toString().padStart(3, '0') + '_' + filename] = new Uint8Array(await blob.arrayBuffer())
+        progress(index + 1)
+    }
+    assertActive(options)
+    const first = reports[0]!
+    const archive = new Blob([new Uint8Array(zipSync(files, { level: 0 }))], { type: 'application/zip' })
+    download(archive, `${safeName(first.class_name)}_${options.family ? '家长版' : '成长报告'}_${first.from}_${first.to}.zip`)
+}
+
+function download(blob: Blob, filename: string) {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     try {

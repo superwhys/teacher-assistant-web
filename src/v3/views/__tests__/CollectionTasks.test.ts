@@ -47,6 +47,9 @@ async function mountWorkspace(writable = true, classId = 3) {
     return state
 }
 interface Roster {
+    groupId: number
+    keyword: string
+    filters: {count: number}[]
     bulk: boolean
     keepPending: number[]
     filter: string
@@ -63,6 +66,22 @@ beforeEach(() => {
 afterEach(() => { app?.unmount(); app = undefined })
 
 describe('作业收交清单', () => {
+    it('按组和姓名筛选后仅统计和收齐匹配学生', async () => {
+        const update = vi.fn()
+        const groups = [{ id: 10, name: '一组', students: [{ id: 1 }, { id: 3 }, { id: 4 }] }]
+        const roster = mount<Roster>(CollectionTaskRoster, { task, groups, writable: true, busy: false, onUpdate: update })
+        roster.groupId = 10
+        await nextTick()
+        expect(roster.filters.map(f => f.count)).toEqual([3, 1, 1, 1])
+        roster.bulk = true
+        roster.collectRemaining()
+        expect(update).toHaveBeenCalledExactlyOnceWith([{ student_id: 1, status: 'submitted' }])
+        roster.keyword = '丙'
+        await nextTick()
+        expect(roster.bulk).toBe(false)
+        expect(roster.filters.map(f => f.count)).toEqual([1, 0, 1, 0])
+    })
+
     it('仅提交未勾选的待交学生，保留已交及免交状态', () => {
         const update = vi.fn()
         const roster = mount<Roster>(CollectionTaskRoster, { task, writable: true, busy: false, onUpdate: update })

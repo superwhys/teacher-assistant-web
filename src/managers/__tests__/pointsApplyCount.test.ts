@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { pointsManager } from '../points'
 
-const mocks = vi.hoisted(() => ({ applyRule: vi.fn() }))
+const mocks = vi.hoisted(() => ({ applyRule: vi.fn(), applyRuleBatch: vi.fn() }))
 vi.mock('@/api/points', () => ({ pointsApi: mocks }))
 
 beforeEach(() => {
@@ -15,11 +15,13 @@ describe('points rule application count', () => {
         expect(mocks.applyRule).toHaveBeenCalledWith({ class_id: 7, rule_id: 3, student_id: 1, count: 1 })
     })
 
-    it.each([1, 5, 100])('sends count %s once per student', async (count) => {
-        await pointsManager.applyRuleBatch(7, 3, [1, 2], count)
-        expect(mocks.applyRule).toHaveBeenCalledTimes(2)
-        expect(mocks.applyRule).toHaveBeenNthCalledWith(1, { class_id: 7, rule_id: 3, student_id: 1, count })
-        expect(mocks.applyRule).toHaveBeenNthCalledWith(2, { class_id: 7, rule_id: 3, student_id: 2, count })
+    it.each([1, 5, 100])('submits one atomic request for %s applications per student', async (count) => {
+        mocks.applyRuleBatch.mockResolvedValue({ data: {operation_id: 10, wallets: []} })
+        const request = { class_id: 7, semester_id: 9, rule_id: 3, student_ids: [1, 2], count, client_request_id: crypto.randomUUID(), expected_points: 2 }
+        const result = await pointsManager.applyRuleBatch(request)
+        expect(mocks.applyRule).not.toHaveBeenCalled()
+        expect(mocks.applyRuleBatch).toHaveBeenCalledExactlyOnceWith(request)
+        expect(result.operation_id).toBe(10)
     })
 
     it.each([0, -1, 1.5, 101, NaN, Infinity])('rejects invalid count %s before requesting', async (count) => {

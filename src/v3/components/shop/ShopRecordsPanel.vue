@@ -39,7 +39,10 @@
 
                         <div class="record-card__aside">
                             <span class="record-card__points">{{ getRecordPoints(record) }} 积分</span>
-                            <button type="button" class="record-card__undo" @click="emit('undo', record)" :disabled="!canWrite">
+                            <span v-if="record.used_at" class="voucher-used">已核销</span>
+                            <button v-if="record.is_voucher && !record.used_at" type="button" class="record-card__undo"
+                                :disabled="!canWrite || !writable" @click="emit('useVoucher', record)">核销</button>
+                            <button v-if="!record.used_at" type="button" class="record-card__undo" @click="emit('undo', record)" :disabled="!canWrite || !writable">
                                 撤销
                             </button>
                         </div>
@@ -72,6 +75,7 @@ defineOptions({ name: "ShopRecordsPanel" })
 
 /** 定义商城记录面板属性。 */
 interface ShopRecordsPanelProps {
+    writable?: boolean
     currentPage: number
     loading: boolean
     pageSize: number
@@ -84,9 +88,11 @@ interface ShopRecordsPanelProps {
 
 const props = withDefaults(defineProps<ShopRecordsPanelProps>(), {
     preview: false,
+    writable: true,
 })
 
 const emit = defineEmits<{
+    (e: "useVoucher", record: PrizeRecord): void
     (e: "openFull"): void
     (e: "pageChange", page: number): void
     (e: "undo", record: PrizeRecord): void
@@ -366,4 +372,7 @@ function getCompactRecordTimeLabel(date: Date): string {
         padding: 16px;
     }
 }
+.record-card__aside,.record-card__footer { flex-wrap:wrap; }
+.voucher-used { font-size:13px; color:var(--ta-blue); }
+.record-card__undo { min-height:40px; }
 </style>

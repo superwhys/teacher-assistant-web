@@ -34,10 +34,23 @@
             </div>
         </div>
 
+        <div class="round-config">
+            <el-select v-model="displayStyle" class="display-style" aria-label="开奖方式" size="large" :disabled="isRolling || isSavingRecord">
+                <el-option label="抽卡" value="cards" />
+                <el-option label="转盘" value="wheel" />
+            </el-select>
+            <el-select v-model="participantIds" multiple filterable clearable collapse-tags collapse-tags-tooltip :multiple-limit="200"
+                :disabled="!canWrite || !currentClassId || isRolling || isSavingRecord" class="participants"
+                placeholder="选择参与学生，每人抽一次（可选）" aria-label="参与抽奖的学生" @visible-change="loadParticipants">
+                <el-option v-for="student in participants" :key="student.id" :value="student.id!" :label="student.name" />
+            </el-select>
+        </div>
+
         <div class="tools-lottery-workspace__stage">
             <ToolsLotteryDisplayPanel :current-name="currentName" :current-pool-name="currentPool?.name ?? ''"
                 :enabled-prize-count="enabledPrizes.length" :is-rolling="isRolling" :is-selected="isSelected"
-                :saving="isSavingRecord"
+                :saving="isSavingRecord" :display-style="displayStyle" :segments="(winners.length ? revealSegments : drawPrizes)"
+                :winners="winners" :draw-count="participantIds.length" :revision="revision"
                 :loading="recordsLoading"
                 :has-class="Boolean(currentClassId)"
                 :current-class-name="currentClassName"
@@ -208,6 +221,29 @@ const shopItems = ref<ShopItem[]>([])
 const shopItemsLoading = ref(false)
 const clearAllDialogVisible = ref(false)
 const clearRecordsDialogVisible = ref(false)
+
+const displayStyle = ref<'cards' | 'wheel'>('cards')
+const participants = ref<StudentDTO[]>([])
+const participantIds = ref<number[]>([])
+type Winner = Pick<DrawRecord, "prizeName" | "studentId" | "studentName">
+const winners = ref<Winner[]>([])
+const revision = ref(0)
+const revealSegments = ref<UiLotteryPrize[]>([])
+let participantsRequest = 0
+
+async function loadParticipants(open: boolean) {
+    const classId = currentClassId.value
+    if (!open || !classId) return
+    const version = ++participantsRequest
+    try {
+        const rows = await studentManager.list(classId)
+        if (version !== participantsRequest || currentClassId.value !== classId) return
+        participants.value = rows.filter(s => s.class_id === classId && s.id && s.name)
+        participantIds.value = participantIds.value.filter(id => participants.value.some(s => s.id === id))
+    } catch {
+        if (version === participantsRequest) ElMessage.error("参与学生加载失败，请重试")
+    }
+}
 
 const isRolling = ref(false)
 const currentName = ref("")
@@ -773,11 +809,17 @@ function startRolling(): void {
     }
 
     rollingContext = { poolId: currentPoolId.value, classId: currentClassId.value }
+    winners.value = []
+    isSelected.value = false
     isRolling.value = true
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+        currentName.value = "抽取中…"
+        return
+    }
     rollingTimer = window.setInterval(() => {
         const randomPrize = pickRandomOne()
         currentName.value = randomPrize?.name ?? ""
-    }, 60)
+    }, 145)
 }
 
 /** 停止滚动并生成最终抽奖结果。 */
@@ -796,25 +838,16 @@ function stopRolling(): void {
 
     if (!context || context.classId !== currentClassId.value || context.poolId !== currentPoolId.value) return
     if (!allowWrite()) return
-    drawTime.value = Date.now()
-    const pickedPrize = weightedRandom(drawPrizes.value)
-    if (!pickedPrize) {
-        ElMessage.warning("没有可抽取的奖品")
-        return
-    }
-
-    currentName.value = pickedPrize.name
-    void saveDrawRecord(pickedPrize.name, context.poolId, context.classId)
-    triggerSelectedEffect()
+    reveal(context.poolId, context.classId)
 }
 
 /** 抽奖结束后保存结果，失败时保留待同步记录。 */
-async function saveDrawRecord(prizeName: string, poolId: string, classId: number): Promise<void> {
+async function saveDrawRecord(results: Winner[], poolId: string, classId: number): Promise<void> {
     if (!allowWrite()) return
     if (isSavingRecord.value) return
     isSavingRecord.value = true
     try {
-        await historyStore.addRecord(poolId, prizeName, classId)
+        await historyStore.addRound(poolId, results, classId)
     } catch (error) {
         if (poolId !== currentPoolId.value || classId !== currentClassId.value) return
         recordsLoadError.value = true
@@ -853,16 +886,34 @@ function drawOnce(): void {
         return
     }
 
-    if (!allowWrite()) return
-    drawTime.value = Date.now()
-    const pickedPrize = weightedRandom(drawPrizes.value)
-    if (!pickedPrize) {
-        ElMessage.warning("没有可抽取的奖品")
-        return
-    }
+    reveal(poolId, classId)
+}
 
-    currentName.value = pickedPrize.name
-    void saveDrawRecord(pickedPrize.name, poolId, classId)
+// 所有展示方式共用一次开奖。后一位使用包含本轮前面结果的当日权重。
+function reveal(poolId: string, classId: number) {
+    drawTime.value = Date.now()
+    revealSegments.value = drawPrizes.value.map(item => ({ ...item }))
+    const history = records.value.map(row => ({ prizeName: row.prizeName, drawnAt: row.drawnAt }))
+    const results: Winner[] = []
+    const ids = participantIds.value.length ? participantIds.value : [0]
+    for (const id of ids) {
+        const picked = weightedRandom(dailyLotteryPrizes(prizes.value, history, drawTime.value))
+        if (!picked) {
+            ElMessage.warning("没有可抽取的奖品")
+            return
+        }
+        const student = id ? participants.value.find(s => s.id === id && s.class_id === classId) : null
+        if (id && !student) {
+            ElMessage.warning("名单已变化，请重新选择参与学生")
+            return
+        }
+        results.push({ prizeName: picked.name, studentId: student?.id, studentName: student?.name })
+        history.push({ prizeName: picked.name, drawnAt: drawTime.value })
+    }
+    winners.value = results
+    currentName.value = results[0]!.prizeName
+    revision.value++
+    void saveDrawRecord(results, poolId, classId)
     triggerSelectedEffect()
 }
 
@@ -960,6 +1011,10 @@ watch([() => currentPoolId.value, currentClassId], ([, classId], [, previousClas
         isLoading.value = false
     }
     recordsRequest += 1
+    participantsRequest++
+    participants.value = []
+    participantIds.value = []
+    winners.value = []
     studentsRequest += 1
     recordsLoading.value = false
     recordsLoadError.value = false
@@ -1000,11 +1055,19 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.round-config { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+.round-config .display-style { width:96px; }
+.round-config .participants { flex:1; min-width:170px; max-width:480px; }
+:global(.ta-projecting .tools-lottery-workspace__side), :global(.ta-projecting .tools-lottery-workspace__toolbar), :global(.ta-projecting .round-config) { display:none!important; }
+:global(html.ta-projecting .tools-lottery-workspace) { grid-template-rows:auto; }
+:global(.ta-projecting .tools-lottery-workspace__stage) { grid-template-columns:minmax(0,1fr)!important; }
+:global(.ta-projecting .tools-lottery-display-panel) { min-height:calc(100dvh - 150px); }
+
 .tools-lottery-workspace {
     min-width: 0;
     min-height: 0;
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(430px, 1fr);
     gap: 14px;
 }
 
@@ -1111,6 +1174,10 @@ onBeforeUnmount(() => {
     gap: 14px;
 }
 
+@media (min-width: 1081px) {
+    :global(html:not(.ta-projecting) .tools-lottery-workspace__stage) { height:max(430px, calc(100dvh - 300px)); }
+}
+
 @media (min-width: 2300px) {
     .tools-lottery-workspace__stage {
         grid-template-columns: minmax(0, 1.85fr) 430px;
@@ -1118,8 +1185,9 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 1080px) {
+    .tools-lottery-workspace { grid-template-rows: auto auto auto; }
     .tools-lottery-workspace__stage {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .tools-lottery-workspace__side {

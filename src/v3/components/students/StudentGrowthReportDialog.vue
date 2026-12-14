@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, shallowRef, watch } from 'vue'
+import { agentDraftKey } from '@/v3/composables/useAgentPage'
+import { computed, inject, onScopeDispose, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppDialogShell from '@/v3/components/AppDialogShell.vue'
 import StudentGrowthStatistics from '@/v3/components/students/StudentGrowthStatistics.vue'
@@ -16,8 +17,14 @@ const props = defineProps<{
     studentName: string
     classId: number
     semesterId: number
+    initialReportId?: number
+    nextName?: string
+    period?: { from: string; to: string }
 }>()
-const emit = defineEmits<{ (event: 'update:modelValue', value: boolean): void }>()
+const emit = defineEmits<{
+    (event: 'update:modelValue', value: boolean): void
+    (event: 'next', period: { from: string; to: string }): void
+}>()
 const visible = computed({ get: () => props.modelValue, set: value => emit('update:modelValue', value) })
 const cache = useCacheStore()
 const { canWrite, canImportExport, canViewGrowthReports, allowWrite, allowImportExport } = useBusinessAccess()
@@ -38,11 +45,20 @@ const {
     canGenerate: () => canInterpret.value && !reportDataChanged.value && !saving.value && !exporting.value,
 })
 const dataChanged = computed(() => reportDataChanged.value || taskReportStale.value)
-const initialPeriod = previousGrowthPeriod('week')
-const preset = shallowRef<'week' | 'month' | 'custom'>('week')
+const initialPeriod = props.period ?? previousGrowthPeriod('week')
+const preset = shallowRef<'week' | 'month' | 'custom'>(props.period ? 'custom' : 'week')
 const from = shallowRef(initialPeriod.from)
 const to = shallowRef(initialPeriod.to)
 const interpretation = shallowRef('')
+const openAgentDraft = inject(agentDraftKey, null)
+function prepareForParents() {
+    const prompt = '请把这段课堂评语改得更适合发给家长。语气具体、自然，保留事实，不增加评价。\n' + interpretation.value.trim()
+    if (prompt.length > 1000) {
+        ElMessage.warning('评语较长，请精简后再交给小慢润色')
+        return
+    }
+    if (!openAgentDraft?.()?.(prompt)) ElMessage.warning('和小慢的对话中已有未发送的草稿，请先处理草稿')
+}
 const savedMessage = shallowRef('')
 const historyVisible = shallowRef(false)
 const semesterLoading = shallowRef(false)
@@ -57,6 +73,48 @@ const periodError = computed(() => growthPeriodError({ from: from.value, to: to.
 const busy = computed(() => semesterLoading.value || loading.value || saving.value || exporting.value)
 const displayError = computed(() => semesterError.value || error.value)
 const hasDraftChanges = computed(() => !!report.value && interpretation.value !== report.value.interpretation)
+const pendingNavigation = shallowRef<(() => void) | null>(null)
+const autoFilled = shallowRef<string | null>(null)
+const edited = computed(() => hasDraftChanges.value && interpretation.value !== autoFilled.value)
+function guardChanges(action: () => void) {
+    if (!edited.value) return false
+    pendingNavigation.value = action
+    return true
+}
+
+function beforeClose(done: () => void) {
+    if (!guardChanges(done)) done()
+}
+
+async function continueNavigation(keep: boolean) {
+    const action = pendingNavigation.value
+    if (!action || saving.value) return
+    if (keep && (dataChanged.value || !allowWrite() || !await save(interpretation.value))) {
+        pendingNavigation.value = null
+        return
+    }
+    interpretation.value = report.value?.interpretation ?? ''
+    pendingNavigation.value = null
+    action()
+}
+
+function protectDraft(event: BeforeUnloadEvent) {
+    if (edited.value) {
+        event.preventDefault()
+        event.returnValue = true
+    }
+}
+globalThis.window?.addEventListener?.('beforeunload', protectDraft)
+onScopeDispose(() => globalThis.window?.removeEventListener?.('beforeunload', protectDraft))
+
+async function saveAndNext() {
+    const snapshot = report.value
+    if (!snapshot || !props.nextName || busy.value || !allowWrite() || dataChanged.value) return
+    if ((snapshot.id && !hasDraftChanges.value) || await save(interpretation.value)) {
+        emit('next', { from: snapshot.from, to: snapshot.to })
+    }
+}
+
 const originalExportOnly = computed(() => dataChanged.value && !!report.value?.id)
 const generatedSuggestion = computed(() => completedTask.value?.snapshot_hash === report.value?.snapshot_hash
     && completedTask.value?.interpretation !== interpretation.value ? completedTask.value : null)
@@ -71,6 +129,7 @@ const interpretationButtonLabel = computed(() => {
 })
 
 watch(report, value => {
+    autoFilled.value = null
     interpretation.value = value?.interpretation ?? ''
     savedMessage.value = ''
     exportError.value = ''
@@ -79,17 +138,18 @@ watch(report, value => {
 watch(completedTask, value => {
     if (value && report.value && !report.value.id && value.snapshot_hash === report.value.snapshot_hash
         && !interpretation.value.trim() && !saving.value && !exporting.value) {
+        autoFilled.value = value.interpretation
         interpretation.value = value.interpretation
     }
 }, { flush: 'post' })
 
 async function applyPeriod(): Promise<void> {
-    if (busy.value || periodError.value) return
+    if (busy.value || periodError.value || guardChanges(applyPeriod)) return
     await loadReport({ from: from.value, to: to.value })
 }
 
 async function selectPreset(value: 'week' | 'month' | 'custom'): Promise<void> {
-    if (busy.value) return
+    if (busy.value || guardChanges(() => selectPreset(value))) return
     preset.value = value
     if (value === 'custom') {
         periodAdjusted.value = false
@@ -104,7 +164,7 @@ async function selectPreset(value: 'week' | 'month' | 'custom'): Promise<void> {
 }
 
 async function openSaved(id: number): Promise<void> {
-    if (busy.value) return
+    if (busy.value || guardChanges(() => openSaved(id))) return
     await loadReport(id)
     if (report.value) {
         preset.value = 'custom'
@@ -128,7 +188,7 @@ function useGeneratedInterpretation(): void {
     interpretation.value = generatedSuggestion.value.interpretation
 }
 
-async function exportReport(): Promise<void> {
+async function exportReport(family = false): Promise<void> {
     if (busy.value || !canViewGrowthReports.value || !allowImportExport() || !report.value) return
     const snapshot = originalExportOnly.value ? report.value : {
         ...report.value,
@@ -141,6 +201,7 @@ async function exportReport(): Promise<void> {
         const { downloadGrowthReportPdf } = await import('@/utils/studentGrowthPdf')
         if (semesterRequest.signal.aborted || !canViewGrowthReports.value || !allowImportExport()) return
         await downloadGrowthReportPdf(snapshot, {
+            family,
             signal: semesterRequest.signal,
             canDownload: () => canViewGrowthReports.value && allowImportExport(),
         })
@@ -172,7 +233,12 @@ async function initialize(): Promise<void> {
         from.value = bounded.from
         to.value = bounded.to
         if (periodError.value) throw new Error(periodError.value)
-        await loadReport(bounded)
+        await loadReport(props.initialReportId || bounded)
+        if (props.initialReportId && report.value) {
+            preset.value = "custom"
+            from.value = report.value.from
+            to.value = report.value.to
+        }
     } catch (cause) {
         if (!semesterRequest.signal.aborted) semesterError.value = cause instanceof Error ? cause.message : '读取学期失败，请重试'
     } finally {
@@ -185,7 +251,8 @@ void loadHistory()
 </script>
 
 <template>
-    <AppDialogShell v-model="visible" :title="`${studentName}的成长报告`" eyebrow="STUDENT GROWTH"
+    <div class="report-dialog-host">
+    <AppDialogShell v-model="visible" :before-close="beforeClose" :busy="saving" :title="`${studentName}的成长报告`" eyebrow="STUDENT GROWTH"
         description="基于课堂奖励与提醒记录，回看具体变化，按需生成并编辑 AI 解读。"
         width="980px" height="min(900px, calc(100dvh - 40px))">
         <div class="growth-report">
@@ -245,6 +312,8 @@ void loadHistory()
                             :disabled="!canInterpret || busy || taskSubmitting || taskQuerying || taskPending || canRetryQuery || dataChanged || report.summary.records === 0"
                             @click="generateInterpretation">{{ interpretationButtonLabel }}</button>
                     </div>
+                    <button v-if="openAgentDraft?.() && interpretation.trim()" type="button" class="secondary-button"
+                        :disabled="busy" @click="prepareForParents">在小慢中预览家长版润色请求</button>
                     <p class="growth-caption">解读仅依据本报告记录在后台生成，可能需要几分钟。关闭或切换报告后任务仍会继续，重新打开时会查询当前报告的任务。</p>
                     <div class="growth-task-status" aria-live="polite">
                         <p v-if="taskReportStale" class="growth-caption">当前报告数据已变化，已停止查询旧解读任务。请刷新报告后重新生成。</p>
@@ -278,15 +347,31 @@ void loadHistory()
         </div>
         <template #footer>
             <div class="growth-footer">
-                <span>直接下载 PDF，包含报告统计和解读内容。</span>
-                <button type="button" class="secondary-button" :disabled="!report || busy || !canImportExport" @click="exportReport">{{ exporting ? '正在导出…' : originalExportOnly ? '导出原报告 PDF' : '导出 PDF' }}</button>
+                <span>{{ edited ? '解读有未保存修改' : '家长简版仅含本期课堂摘要，不含原始记录和解读。' }}</span>
+                <button type="button" class="secondary-button" :disabled="!report || busy || !canImportExport" @click="exportReport(true)">家长简版 PDF</button>
+                <button v-if="nextName" type="button" class="secondary-button" :disabled="!report || busy || !canWrite || dataChanged"
+                    @click="saveAndNext">保存并看下一位 · {{ nextName }}</button>
+                <button type="button" class="secondary-button" :disabled="!report || busy || !canImportExport" @click="exportReport()">{{ exporting ? '正在导出…' : originalExportOnly ? '导出原报告 PDF' : '导出 PDF' }}</button>
                 <button type="button" class="primary-button" :disabled="!report || busy || !canWrite || dataChanged" @click="saveSnapshot">{{ saving ? '正在保存…' : report?.id ? '另存一份快照' : '保存报告快照' }}</button>
             </div>
         </template>
     </AppDialogShell>
+    <AppDialogShell v-if="pendingNavigation" :model-value="true" :busy="saving" title="解读还没有保存" width="480px"
+        @update:model-value="!$event && (pendingNavigation = null)">
+        <p>切换或关闭会丢失手动编辑的内容。可以先保存一份快照。</p>
+        <template #footer>
+            <div class="growth-footer">
+                <button type="button" class="secondary-button" :disabled="saving" @click="pendingNavigation = null">继续编辑</button>
+                <button type="button" class="danger-button" :disabled="saving" @click="continueNavigation(false)">放弃修改</button>
+                <button type="button" class="primary-button" :disabled="saving || dataChanged || !canWrite" @click="continueNavigation(true)">保存后继续</button>
+            </div>
+        </template>
+    </AppDialogShell>
+    </div>
 </template>
 
 <style scoped>
+.report-dialog-host { display:contents; }
 .growth-report {
     min-width: 0;
     display: grid;

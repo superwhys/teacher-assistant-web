@@ -1,5 +1,5 @@
 <template>
-    <AppDialogShell v-model="visible" title="添加学生" eyebrow="学生管理" description="支持单个添加、批量添加和 Excel 导入"
+    <AppDialogShell v-model="visible" title="添加学生" eyebrow="学生管理" :description="canImportExport ? '支持单个添加、批量添加和 Excel 导入' : '填写学生姓名和性别，即可加入当前班级。'"
         width="860px">
         <div class="students-add-dialog">
             <div class="mode-switch">

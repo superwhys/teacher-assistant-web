@@ -3,16 +3,18 @@ import { createPinia, setActivePinia } from 'pinia'
 import piniaPluginPersistedstate from 'pinia-plugin-persistedstate'
 import App from './App.vue'
 import router from './routers'
-import ElementPlus from 'element-plus'
 import 'element-plus/dist/index.css'
 import './style.css'
 import './styles/admin.css'
+import './styles/density.css'
+import { setupDisplayDensity } from '@/utils/displayDensity'
 import { useMainLoadingStore } from '@/stores/mainLoadingStore'
 import { useCacheStore } from '@/stores/cacheStore'
 import { useSessionStore } from '@/stores/sessionStore'
 import { ensureAuthStorage } from '@/utils/authStorage'
 import StartupErrorView from '@/views/StartupErrorView.vue'
 
+setupDisplayDensity()
 const pinia = createPinia()
 pinia.use(piniaPluginPersistedstate)
 setActivePinia(pinia)
@@ -63,7 +65,6 @@ try {
 
 if (!startupFailed) {
     app.use(router)
-    app.use(ElementPlus)
 
     const mainLoadingStore = useMainLoadingStore(pinia)
     const bootToken = mainLoadingStore.beginRoute()

@@ -10,6 +10,7 @@
                 :user-id="userId" :user-initial="userInitial" />
 
             <div class="settings-flow">
+                <DisplayDensity />
                 <SettingsMiniProgramCard :user-id="userId" :wechat-bound="profile?.wechatBound" @bound="onMiniProgramBound" />
 
                 <SettingsClassStatusCard :active-class-id="activeClassId" :classes-loading="classesLoading"
@@ -47,6 +48,7 @@ import { classManager } from "@/managers/class";
 import { useCacheStore } from "@/stores/cacheStore";
 import { useSessionStore } from "@/stores/sessionStore";
 import type { ClassDTO } from "@/types/class";
+import DisplayDensity from "@/v3/components/settings/DisplayDensity.vue";
 import SettingsAccountCard from "@/v3/components/settings/SettingsAccountCard.vue";
 import SettingsClassStatusCard from "@/v3/components/settings/SettingsClassStatusCard.vue";
 import SettingsFeedbackCard from "@/v3/components/settings/SettingsFeedbackCard.vue";
@@ -165,12 +167,14 @@ const semesterStatusText = computed(() => {
 
 /** 返回当前学期权限文案。 */
 const semesterPermissionText = computed(() => {
+    if (!currentSemesterName.value) return "待设置"
     if (!sessionStore.canWrite) return "积分操作已关闭"
     return currentSemesterStatus.value === 2 ? "积分操作已关闭" : "允许积分操作"
 })
 
 /** 返回当前学期的说明文本。 */
 const semesterNoticeText = computed(() => {
+    if (!currentSemesterName.value) return "创建班级时可以一并设置第一个学期。"
     if (!sessionStore.canWrite) return sessionStore.entitlementMessage
     return currentSemesterStatus.value === 2
         ? "当前学期已归档，可以查看历史积分记录。"

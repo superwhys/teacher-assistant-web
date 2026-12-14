@@ -35,7 +35,8 @@
                 <span class="student-profile__total">总分 {{ student.totalPoints }}</span>
             </template>
             <span v-else class="student-profile__total">积分 {{ student.totalPoints }}</span>
-            <i-ep-circle-check-filled v-if="selected" class="student-card__selected-badge" aria-hidden="true" />
+            <span v-if="pointsChange && delta" class="score-delta">{{ delta > 0 ? '+' : '' }}{{ delta }}</span>
+            <i-ep-circle-check-filled v-else-if="selected" class="student-card__selected-badge" aria-hidden="true" />
         </div>
         <button v-if="canViewGrowthReports" type="button" class="student-card__report" :aria-label="`查看${student.name}的成长报告`"
             @click.stop="canViewGrowthReports && emit('view-report', student)">
@@ -69,6 +70,7 @@ const { canWrite, canViewGrowthReports } = useBusinessAccess()
 /** 定义学生卡片属性结构。 */
 interface StudentsListCardProps {
     pointsChange?: "plus" | "minus"
+    delta?: number
     displayMode?: "card" | "list" | "group"
     selected: boolean
     student: StudentsListCardItem
@@ -276,6 +278,9 @@ function getGenderLabel(gender: UiGender): string {
 .student-profile__total {
     margin-left: auto;
 }
+
+.score-delta { font-size: 14px; font-weight: 650; color: var(--ta-blue); }
+.has-points-minus .score-delta { color: var(--ta-red); }
 
 .student-card__selected-badge {
     width: 16px;

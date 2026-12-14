@@ -50,7 +50,7 @@ export const useCacheStore = defineStore('cache', () => {
     let studentsSort = ref<StudentsSortOption | null>(null)
     let classLayout = ref<StudentsLayoutMode | null>(null)
     let pointsSelectedGroupByClass = ref<Record<string, number | null>>({})
-    let pointsContentTab = ref<'ranking' | 'records'>('ranking')
+    let pointsContentTab = ref<'ranking' | 'records'>('records')
     let pointsRankingTab = ref<'total' | 'item'>('total')
     let pointsRankingTimeRange = ref<'all' | 'weekly' | 'monthly'>('all')
     let dashboardRankingPreviewMasked = ref<boolean>(false)
@@ -93,7 +93,7 @@ export const useCacheStore = defineStore('cache', () => {
         pointsSelectedGroupByClass.value = (obj.pointsSelectedGroupByClass && typeof obj.pointsSelectedGroupByClass === 'object')
             ? (obj.pointsSelectedGroupByClass as Record<string, number | null>)
             : {}
-        pointsContentTab.value = obj.pointsContentTab === 'records' ? 'records' : 'ranking'
+        pointsContentTab.value = obj.pointsContentTab === 'ranking' ? 'ranking' : 'records'
         pointsRankingTab.value = obj.pointsRankingTab === 'item' ? 'item' : 'total'
         pointsRankingTimeRange.value = obj.pointsRankingTimeRange === 'weekly'
             ? 'weekly'
@@ -393,7 +393,7 @@ export const useCacheStore = defineStore('cache', () => {
         studentsSort.value = null
         classLayout.value = null
         pointsSelectedGroupByClass.value = {}
-        pointsContentTab.value = 'ranking'
+        pointsContentTab.value = 'records'
         pointsRankingTab.value = 'total'
         pointsRankingTimeRange.value = 'all'
         dashboardRankingPreviewMasked.value = false

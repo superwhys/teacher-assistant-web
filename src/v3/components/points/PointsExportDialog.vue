@@ -8,6 +8,7 @@
     >
         <div class="dialog-layout">
             <section class="filters-card">
+                <p v-if="filters" class="inherited">已沿用所选学期和记录筛选。未指定日期时默认最近三个月，每次导出最多三个月。</p>
                 <div class="filters-grid">
                     <label class="field-block">
                         <span class="field-label">导出类型</span>
@@ -31,7 +32,7 @@
                             <el-option
                                 v-for="group in groupOptions"
                                 :key="group.id"
-                                :label="`${group.name}（${group.count}）`"
+                                :label="group.count === undefined ? group.name : `${group.name}（${group.count}）`"
                                 :value="group.id"
                             />
                         </el-select>
@@ -69,6 +70,7 @@
                     <label class="field-block field-block--wide">
                         <span class="field-label">时间范围</span>
                         <el-date-picker
+                            :clearable="false"
                             v-model="dateRange"
                             type="datetimerange"
                             range-separator="至"
@@ -78,6 +80,11 @@
                             :default-time="defaultTime"
                             size="large"
                         />
+                        <div class="mobile-range">
+                            <input v-for="(date, index) in dateRange" :key="index" type="datetime-local" step="1"
+                                :aria-label="index === 0 ? '导出开始时间' : '导出结束时间'" :value="localTime(date)"
+                                @change="updateTime(index, $event)" />
+                        </div>
                     </label>
                 </div>
             </section>
@@ -139,7 +146,7 @@
 <script setup lang="ts">
 import { useBusinessAccess } from "@/composables/useBusinessAccess";
 import { pointsManager } from "@/managers/points";
-import type { ExportPointsRecordsPreviewReq, ExportSort, ExportType } from "@/types/points";
+import type { ExportPointsRecordsPreviewReq, ExportSort, ExportType, ListApplyRecordsQuery } from "@/types/points";
 import AppDialogShell from "@/v3/components/AppDialogShell.vue";
 import { ElMessage } from "element-plus";
 import { computed, ref, watch } from "vue";
@@ -150,7 +157,7 @@ defineOptions({ name: "PointsExportDialog" })
 
 /** 定义分组选项结构。 */
 interface GroupOption {
-    count: number
+    count?: number
     id: number
     name: string
 }
@@ -165,6 +172,7 @@ interface RuleOption {
 
 /** 定义导出弹窗属性。 */
 interface PointsExportDialogProps {
+    filters?: ListApplyRecordsQuery
     activeClassId: number | null
     activeClassName: string
     groupOptions: GroupOption[]
@@ -190,6 +198,19 @@ const previewLoading = ref(false)
 const previewPending = ref(false)
 const exportLoading = ref(false)
 const dateRange = ref<[Date, Date] | []>([])
+function localTime(value: Date) {
+    return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
+}
+function updateTime(index: number, event: Event) {
+    const input = event.target as HTMLInputElement
+    const date = new Date(input.value)
+    if (!Number.isFinite(date.getTime())) {
+        input.value = localTime(dateRange.value[index]!)
+        return
+    }
+    if (index === 1 && date.getSeconds() === 59) date.setMilliseconds(999)
+    dateRange.value[index] = date
+}
 const defaultTime: [Date, Date] = [
     new Date(2000, 0, 1, 0, 0, 0),
     new Date(2000, 0, 1, 23, 59, 59)
@@ -229,12 +250,12 @@ const canExport = computed(() => {
         return false
     }
 
-    return Boolean(previewKey.value) && previewRows.value.length > 0 && !previewLoading.value
+    return Boolean(previewKey.value) && previewRows.value.length > 0 && !previewLoading.value && !previewPending.value
 })
 
 /** 为导出弹窗重置默认筛选项。 */
 function resetDialogState(): void {
-    exportType.value = "final"
+    exportType.value = props.filters ? "records" : "final"
     exportScope.value = "all"
     exportGroupId.value = null
     sortBy.value = "points-desc"
@@ -245,7 +266,13 @@ function resetDialogState(): void {
     const start = new Date(end)
     start.setMonth(start.getMonth() - 3)
     start.setHours(0, 0, 0, 0)
-    dateRange.value = [start, end]
+    const filter = props.filters
+    if (filter?.group_id) {
+        exportScope.value = "group"
+        exportGroupId.value = filter.group_id
+    }
+    if (filter?.rule_id) filterRuleIds.value = [filter.rule_id]
+    dateRange.value = filter?.from && filter?.to ? [new Date(filter.from), new Date(filter.to)] : [start, end]
 }
 
 /** 将前端排序字段映射为接口排序枚举。 */
@@ -261,6 +288,11 @@ function buildPreviewRequest(): ExportPointsRecordsPreviewReq | null {
 
     const request: ExportPointsRecordsPreviewReq = {
         class_id: props.activeClassId,
+        semester_id: props.filters?.semester_id,
+        name: props.filters?.name,
+        student_id: props.filters?.student_id,
+        source: props.filters?.source,
+        type: props.filters?.type,
         export_type: exportType.value,
         sort: mapSortToApi(sortBy.value),
         student_group_id: exportScope.value === "group" ? (exportGroupId.value ?? 0) : 0
@@ -279,6 +311,7 @@ function buildPreviewRequest(): ExportPointsRecordsPreviewReq | null {
 }
 
 /** 刷新导出预览数据。 */
+let previewVersion = 0
 async function refreshPreview(): Promise<void> {
     if (!allowImportExport()) return
     const request = buildPreviewRequest()
@@ -290,26 +323,28 @@ async function refreshPreview(): Promise<void> {
         return
     }
 
-    if (previewLoading.value) {
-        return
-    }
+    const version = ++previewVersion
 
     previewPending.value = false
     previewLoading.value = true
     try {
         const response = await pointsManager.exportRuleRecordsPreview(request)
+        if (version !== previewVersion) return
         previewKey.value = String(response.key ?? "")
         previewHeaders.value = response.headers ?? []
         previewValues.value = response.values ?? []
     } catch (error) {
+        if (version !== previewVersion) return
         console.error("刷新导出预览失败", error)
         previewKey.value = ""
         previewHeaders.value = []
         previewValues.value = []
         ElMessage.error("生成导出预览失败")
     } finally {
-        previewLoading.value = false
-        previewPending.value = false
+        if (version === previewVersion) {
+            previewLoading.value = false
+            previewPending.value = false
+        }
     }
 }
 
@@ -366,6 +401,8 @@ function schedulePreviewRefresh(): void {
         return
     }
 
+    previewVersion++
+    previewLoading.value = false
     previewPending.value = true
 
     if (previewTimer) {
@@ -378,6 +415,9 @@ function schedulePreviewRefresh(): void {
 }
 
 watch(visible, (value) => {
+    previewVersion++
+    previewKey.value = ""
+    previewLoading.value = false
     if (value) {
         resetDialogState()
         schedulePreviewRefresh()
@@ -398,8 +438,12 @@ watch([exportType, exportScope, exportGroupId, sortBy, filterRuleIds, dateRange]
 </script>
 
 <style scoped>
+.inherited { font-size:13px; color:var(--ta-text-secondary); margin:0 0 12px; }
+.mobile-range { display:none; }
 .dialog-layout {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
     gap: 18px;
 }
 
@@ -419,6 +463,8 @@ watch([exportType, exportScope, exportGroupId, sortBy, filterRuleIds, dateRange]
 }
 
 .field-block {
+    min-width: 0;
+    grid-template-columns:minmax(0, 1fr);
     display: grid;
     gap: 10px;
 }
@@ -584,8 +630,16 @@ watch([exportType, exportScope, exportGroupId, sortBy, filterRuleIds, dateRange]
 }
 
 @media (max-width: 768px) {
+    .filters-card, .preview-card { padding:12px; }
+    .dialog-layout :deep(.el-date-editor) { display:none; }
+    .mobile-range { display:grid; gap:8px; grid-template-columns:minmax(0, 1fr); }
+    .mobile-range input {
+        min-width:0; width:100%; min-height:44px; padding:6px 10px;
+        color:var(--ta-text); background:var(--ta-surface-solid);
+        border:1px solid var(--ta-line-strong); border-radius:8px;
+    }
     .filters-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .field-block--wide {

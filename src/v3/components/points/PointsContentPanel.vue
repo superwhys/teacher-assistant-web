@@ -1,30 +1,11 @@
 <template>
     <section class="points-content-panel">
-        <section v-if="showRanking" class="panel-surface content-switch-panel">
-            <div class="panel-head">
-                <div class="content-switch-copy">
-                    <h3>数据切换</h3>
-                    <p>可在排行榜与历史记录之间切换。</p>
-                </div>
-                <div class="segmented-control">
-                    <button type="button" class="chip-button" :class="{ 'is-active': activeContentTab === 'ranking' }"
-                        @click="handleSelectContentTab('ranking')">
-                        排行榜
-                    </button>
-                    <button type="button" class="chip-button" :class="{ 'is-active': activeContentTab === 'records' }"
-                        @click="handleSelectContentTab('records')">
-                        历史记录
-                    </button>
-                </div>
-            </div>
-        </section>
-
         <section class="content-grid content-grid--single">
             <article v-if="activeContentTab === 'ranking'" key="ranking" class="panel-surface ranking-panel">
                 <div class="panel-head panel-head--stack">
                     <div>
                         <h3>积分排行榜</h3>
-                        <p>支持总榜、单项榜以及时间范围切换。</p>
+                        <p>按规则净得分排名，同分并列。{{ currentRankingTimeRange === "weekly" ? '周榜按北京时间周一至周日统计。' : '' }}</p>
                     </div>
                     <div class="toolbar-row toolbar-row--wrap">
                         <button type="button" class="ghost-button ghost-button--small" @click="toggleRankingMask">
@@ -108,18 +89,14 @@
             <article v-else key="records" class="panel-surface records-panel">
                 <div class="panel-head panel-head--stack">
                     <div>
-                        <h3>积分规则记录</h3>
-                        <p>保留课堂最新操作记录，并支持在当前页快速撤回最近一次规则积分。</p>
+                        <h3>积分记录 <small>{{ historyTotal }} 条</small></h3>
                     </div>
                     <div class="toolbar-row toolbar-row--wrap">
                         <button type="button" class="ghost-button ghost-button--small" :disabled="recordsLoading"
-                            @click="emit('refresh-records')">
-                            刷新记录
+                            aria-label="刷新记录" @click="emit('refresh-records')">
+                            <i-ep-refresh aria-hidden="true" />刷新
                         </button>
-                        <button type="button" class="ghost-button ghost-button--small" :disabled="!canMutatePoints"
-                            @click="emit('undo-latest-record')">
-                            撤回最近一次
-                        </button>
+                        <slot name="actions" />
                     </div>
                 </div>
 
@@ -129,15 +106,15 @@
                         <div class="search-box">
                             <i-ep-search class="search-box__icon" />
                             <input v-model="currentHistoryKeyword" type="search" class="search-box__input"
-                                placeholder="搜索学生姓名">
+                                aria-label="学生搜索" placeholder="搜索学生姓名">
                         </div>
                     </label>
 
                     <div class="field-block">
                         <span class="field-label">记录类型</span>
-                        <div class="segmented-control">
+                        <div class="segmented-control" role="group" aria-label="记录类型">
                             <button v-for="item in historySignOptions" :key="item.value" type="button"
-                                class="chip-button" :class="{ 'is-active': historySign === item.value }"
+                                class="chip-button" :aria-pressed="historySign === item.value" :class="{ 'is-active': historySign === item.value }"
                                 @click="emit('select-history-sign', item.value)">
                                 {{ item.label }}
                             </button>
@@ -145,6 +122,7 @@
                     </div>
                 </div>
 
+                <slot name="filters" />
                 <div v-if="recordsError" class="load-status" role="alert">
                     <span>{{ recordsError }}{{ historyRecords.length ? "，当前保留上次成功加载的数据。" : "。" }}</span>
                     <button type="button" class="ghost-button ghost-button--small" :disabled="recordsLoading" @click="emit('refresh-records')">重新加载</button>
@@ -168,13 +146,16 @@
                             </div>
                             <div class="record-item__meta">
                                 <span>{{ getRecordSourceLabel(record) }}</span>
+                                <span v-if="record.student_count && record.student_count > 1">{{ record.student_count }} 人同批</span>
+                                <span v-if="record.repetitions && record.repetitions > 1">每人 {{ record.repetitions }} 次</span>
                                 <span>{{ getRecordTimeLabel(record) }}</span>
                             </div>
                         </div>
 
-                        <button type="button" class="text-button" :disabled="!canUndoRecord(record)"
+                        <RouterLink v-if="record.from === 1 && showShop" :to="{path:'/shop', query:{tab:'records', student:record.student_id}}" class="text-button">查兑换</RouterLink>
+                        <button v-else-if="record.from !== 1 && canMutatePoints" type="button" class="text-button" :disabled="!canUndoRecord(record)"
                             @click="emit('undo-record', record)">
-                            撤回
+                            {{ (record.student_count ?? 0) > 1 || (record.repetitions ?? 0) > 1 ? '整批撤回' : '撤回' }}
                         </button>
                     </article>
                 </div>
@@ -242,7 +223,8 @@ interface RankingDisplayItem {
 
 /** 定义榜单与历史记录面板属性。 */
 interface PointsContentPanelProps {
-    showRanking: boolean
+    showShop: boolean
+    historyTotal: number
     activeContentTab: PointsContentTab
     activeRankingTab: "total" | "item"
     canMutatePoints: boolean
@@ -276,10 +258,8 @@ const emit = defineEmits<{
     (e: "go-next-history-page"): void
     (e: "go-prev-history-page"): void
     (e: "refresh-records"): void
-    (e: "select-content-tab", value: PointsContentTab): void
     (e: "select-history-sign", value: "all" | "plus" | "minus"): void
     (e: "select-ranking-tab", value: "total" | "item"): void
-    (e: "undo-latest-record"): void
     (e: "undo-record", value: PointsApplyRecord): void
     (e: "update:historyKeyword", value: string): void
     (e: "update:rankingTimeRange", value: RankingTimeRange): void
@@ -300,11 +280,6 @@ const currentSelectedRankingRuleId = computed({
     get: () => props.selectedRankingRuleId,
     set: (value: number) => emit("update:selectedRankingRuleId", value)
 })
-
-/** 切换当前显示的内容面板。 */
-function handleSelectContentTab(tab: PointsContentTab): void {
-    emit("select-content-tab", tab)
-}
 
 /** 切换当前显示的排行榜类型。 */
 function handleSelectRankingTab(tab: "total" | "item"): void {
@@ -350,28 +325,9 @@ function toggleRankingMask(): void {
     font-size: 13px;
 }
 
-.content-switch-panel {
-    padding: 0;
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-}
-
-.content-switch-panel .panel-head {
-    justify-content: flex-start;
-}
-
-.content-switch-copy {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-}
+h3 small { font-size:13px; color:var(--ta-text-secondary); font-weight:400; }
+.record-item__meta { flex-wrap:wrap; }
+a.text-button { text-decoration:none; white-space:nowrap; }
 
 .panel-surface {
     min-width: 0;
@@ -577,7 +533,7 @@ function toggleRankingMask(): void {
 }
 
 .records-filter-grid {
-    margin: 14px 0 4px;
+    margin: 14px 0 12px;
     display: grid;
     grid-template-columns: minmax(240px, 1fr) auto;
     gap: 12px;
@@ -689,9 +645,6 @@ function toggleRankingMask(): void {
         padding: 16px;
     }
 
-    .content-switch-panel {
-        padding: 0;
-    }
 
     .ranking-panel > .panel-head,
     .records-panel > .panel-head {
@@ -724,12 +677,26 @@ function toggleRankingMask(): void {
         display: none;
     }
 
-    .records-filter-grid {
-        grid-template-columns: 1fr;
+    .records-panel > .panel-head {
+        align-items: center;
+        flex-direction: row;
+        flex-wrap: wrap;
+        gap: 6px;
     }
 
-    .ranking-item,
-    .record-item {
+    .records-panel > .panel-head .toolbar-row { display: flex; }
+    .records-panel .toolbar-row :deep(button.ghost-button) { padding-inline: 9px !important; }
+    .toolbar-row svg { width: 15px; height: 15px; }
+    .records-filter-grid { margin-top: 8px; gap: 8px; grid-template-columns: minmax(0, 1fr) auto; }
+    .records-filter-grid .field-block { min-width: 0; }
+    .records-filter-grid .field-label { display: none; }
+    .records-filter-grid .chip-button { min-height: 38px; padding: 0 7px; }
+    .search-box__input { min-height: 44px; padding-inline: 10px; font-size: 14px; }
+    .search-box__icon { display: none; }
+    .record-item .text-button { min-width: 44px; min-height: 44px; }
+    .record-item { align-items: center; }
+
+    .ranking-item {
         align-items: flex-start;
     }
 

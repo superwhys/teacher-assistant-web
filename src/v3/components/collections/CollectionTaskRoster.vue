@@ -1,24 +1,43 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { pinyin } from 'pinyin-pro'
+import type { StudentGroupDTO } from '@/types/student'
 import type { CollectionStatus, CollectionTaskDetail, CollectionTaskStudent, CollectionUpdate } from '@/types/collectionTask'
 
-const props = defineProps<{ task: CollectionTaskDetail; writable: boolean; busy: boolean }>()
+const props = defineProps<{ task: CollectionTaskDetail; writable: boolean; busy: boolean; initialPending?: boolean; groups?: StudentGroupDTO[] }>()
 const emit = defineEmits<{ update: [updates: CollectionUpdate[]] }>()
 const labels: Record<CollectionStatus, string> = { pending: '待交', submitted: '已交', exempt: '免交' }
-const filter = ref<CollectionStatus | 'all'>('all')
+const filter = ref<CollectionStatus | 'all'>(props.initialPending ? 'pending' : 'all')
+const keyword = ref('')
+const groupId = ref(0)
+const copyStatus = ref('')
+const fallback = ref('')
+const groupStats = computed(() => (props.groups || []).map(group => {
+    const ids = new Set(group.students?.map(s => s.id))
+    const required = props.task.students.filter(s => ids.has(s.student_id) && s.status !== 'exempt')
+    return { id: group.id, name: group.name, ids, required: required.length, submitted: required.filter(s => s.status === 'submitted').length }
+}))
+const searchIndex = computed(() => props.task.students.map(s => ({
+    student: s, query: (s.student_name + ' ' + pinyin(s.student_name, { pattern: 'first', toneType: 'none', separator: '' })).toLowerCase(),
+})))
+const matching = computed(() => {
+    const selected = groupStats.value.find(g => g.id === groupId.value)
+    return searchIndex.value.filter(row => (!selected || selected.ids.has(row.student.student_id)) &&
+        row.query.includes(keyword.value.trim().toLowerCase())).map(row => row.student)
+})
 const bulk = ref(false)
 const keepPending = ref<number[]>([])
-const pending = computed(() => props.task.students.filter(student => student.status === 'pending'))
+const pending = computed(() => matching.value.filter(student => student.status === 'pending'))
 const toSubmit = computed(() => pending.value.filter(student => !keepPending.value.includes(student.student_id)))
 const displayed = computed(() => {
     if (bulk.value) return pending.value
-    return filter.value === 'all' ? props.task.students : props.task.students.filter(student => student.status === filter.value)
+    return filter.value === 'all' ? matching.value : matching.value.filter(student => student.status === filter.value)
 })
 const filters = computed(() => [
-    { value: 'all', label: '全部', count: props.task.students.length },
-    { value: 'pending', label: labels.pending, count: props.task.pending_count },
-    { value: 'submitted', label: labels.submitted, count: props.task.submitted_count },
-    { value: 'exempt', label: labels.exempt, count: props.task.exempt_count },
+    { value: 'all', label: '全部', count: matching.value.length },
+    { value: 'pending', label: labels.pending, count: pending.value.length },
+    { value: 'submitted', label: labels.submitted, count: matching.value.filter(student => student.status === 'submitted').length },
+    { value: 'exempt', label: labels.exempt, count: matching.value.filter(student => student.status === 'exempt').length },
 ] as const)
 
 function closeBulk() {
@@ -26,7 +45,19 @@ function closeBulk() {
     keepPending.value = []
 }
 
-watch([() => props.task.version, () => props.writable], closeBulk)
+watch([() => props.task.version, () => props.writable, keyword, groupId], () => {
+    copyStatus.value = ''
+    fallback.value = ''
+    closeBulk()
+})
+
+async function copyPending() {
+    const text = props.task.title + '待交名单（' + pending.value.length + ' 人）\n' + pending.value.map(s => s.student_name).join('、')
+    try {
+        await navigator.clipboard.writeText(text)
+        copyStatus.value = '已复制'
+    } catch { fallback.value = text }
+}
 
 function changeStatus(student: CollectionTaskStudent, status: CollectionStatus) {
     if (props.writable && !props.busy && status !== student.status) {
@@ -42,6 +73,21 @@ function collectRemaining() {
 
 <template>
     <div class="roster">
+        <div v-if="!bulk" class="lookup">
+            <input v-model="keyword" type="search" placeholder="姓名或拼音首字母" aria-label="搜索作业名单" />
+            <el-select v-if="groupStats.length" v-model="groupId" aria-label="当前小组提交进度">
+                <el-option label="全部小组" :value="0" />
+                <el-option v-for="group in groupStats" :key="group.id" :value="group.id!"
+                    :label="group.name + ' · 已交 ' + group.submitted + '/' + group.required" />
+            </el-select>
+            <button type="button" class="ghost-button copy" :disabled="!pending.length || busy" @click="copyPending"
+                :aria-label="copyStatus || '复制待交名单（' + pending.length + '）'">
+                <i-ep-copy-document aria-hidden="true" /><span>
+                {{ copyStatus || '复制待交名单（' + pending.length + '）' }}</span>
+            </button>
+        </div>
+        <p v-if="copyStatus" class="copy-status" role="status">{{ copyStatus }}</p>
+        <textarea v-if="fallback" :value="fallback" aria-label="请手动复制待交名单" readonly @focus="($event.target as HTMLTextAreaElement).select()" />
         <div v-if="!bulk" class="toolbar">
             <div class="filters" role="group" aria-label="筛选收交状态">
                 <button v-for="item in filters" :key="item.value" type="button"
@@ -49,11 +95,11 @@ function collectRemaining() {
                     {{ item.label }} {{ item.count }}
                 </button>
             </div>
-            <button v-if="writable && pending.length" type="button" class="action-button"
+            <button v-if="writable && pending.length && (filter === 'all' || filter === 'pending')" type="button" class="action-button"
                 :disabled="busy" @click="bulk = true">批量收齐</button>
         </div>
         <div v-else class="bulk-panel">
-            <p>勾选仍待交的学生，其余待交学生将统一登记为已交。</p>
+            <p>勾选仍待交的学生。仅登记本次筛选内的 {{ pending.length }} 人，未勾选的记为已交。</p>
             <div class="bulk-actions">
                 <button type="button" class="action-button" :disabled="busy" @click="closeBulk">取消</button>
                 <button type="button" class="primary-button" :disabled="busy || !toSubmit.length" @click="collectRemaining">
@@ -62,13 +108,19 @@ function collectRemaining() {
             </div>
         </div>
         <p v-if="!displayed.length" class="empty" role="status">
-            {{ filter === 'pending' ? '这项作业已经收齐。' : '当前没有符合条件的学生。' }}
+            {{ filter === 'pending' && !task.pending_count ? '这项作业已经收齐。' : '当前没有符合条件的学生。' }}
         </p>
         <ul v-else class="students">
             <li v-for="student in displayed" :key="student.student_id" class="student">
                 <div class="student-info">
                     <strong>{{ student.student_name }}</strong>
                     <small v-if="student.awarded">已发积分</small>
+                    <small v-else-if="student.award_revoked">奖励已撤回</small>
+                    <small v-if="student.submitted_at">
+                        <i-ep-circle-check-filled aria-hidden="true" />
+                        {{ !task.due_at ? '已交' : Date.parse(student.submitted_at) > Date.parse(task.due_at) ? '补交' : '按时交' }}
+                        {{ new Date(student.submitted_at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}) }}
+                    </small>
                 </div>
                 <label v-if="bulk" class="exception">
                     <input v-model="keepPending" type="checkbox" :value="student.student_id"
@@ -87,6 +139,33 @@ function collectRemaining() {
 </template>
 
 <style scoped>
+.lookup { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; }
+.lookup input, textarea { min-height:44px; padding:7px 10px; flex:1 1 145px; min-width:0; border-radius:8px; background:var(--ta-surface-solid); border:1px solid var(--ta-line); color:var(--ta-text); }
+.lookup input { font-size:16px; }
+.lookup .el-select { flex:1 1 145px; min-width:0; }
+.lookup :deep(.el-select__wrapper) { min-height:44px; }
+.filters button { min-height:40px; font-size:14px; }
+.roster { grid-template-columns:minmax(0,1fr); }
+.student-info small svg { width:14px; height:14px; color:var(--ta-green); vertical-align:-2px; }
+@media(prefers-reduced-motion:no-preference) {
+    .student-info small svg { animation:submitted 200ms ease-out; }
+    @keyframes submitted { from { transform:scale(.7); opacity:.3; } }
+}
+.copy-status { font-size:13px; color:var(--ta-green); margin:0; }
+@media(min-width:521px) { .copy-status { display:none; } }
+.copy svg { width:16px; height:16px; }
+@media(max-width:520px) {
+    .lookup { flex-wrap:nowrap; }
+    .lookup .el-select { min-width:104px; }
+    .lookup .copy { min-width:44px; padding:0!important; }
+    .copy span { display:none; }
+    .filters button { padding-inline:5px!important; }
+    .roster .filters { gap:0; }
+    .roster .filters button { font-size:13px; min-height:44px; }
+    .roster .toolbar .action-button { font-size:13px; padding-inline:8px!important; }
+    .roster.roster { gap:8px; }
+}
+
 .roster { display: grid; gap: 16px; min-width: 0; }
 .toolbar, .bulk-panel, .filters, .bulk-actions, .student, .student-info, .exception {
     display: flex;

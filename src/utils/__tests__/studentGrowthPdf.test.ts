@@ -1,12 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Content, ContentTable } from 'pdfmake/interfaces'
-import { downloadGrowthReportPdf, growthReportPdfDefinition } from '../studentGrowthPdf'
+import { downloadGrowthReportPdf, growthReportPdfDefinition, familyReportDefinition, downloadClassReports } from '../studentGrowthPdf'
 import { growthReportFixture } from './growthReportFixture'
 
 const engine = vi.hoisted(() => ({ getBlob: vi.fn(), addFonts: vi.fn(), createPdf: vi.fn() }))
 vi.mock('pdfmake/build/pdfmake', () => ({ default: engine }))
 
 describe('growth report PDF content', () => {
+    it('keeps the family version short and omits internal and original text', () => {
+        const report = growthReportFixture({interpretation:'内部解读'})
+        report.records[0]!.description = '原始观察'
+        const content = JSON.stringify(familyReportDefinition(report).content)
+        expect(content).toContain('小明的课堂小记')
+        expect(content).toContain('积极发言')
+        expect(content).not.toMatch(/原始观察|内部解读|保存编号/)
+    })
     it('uses the current interpretation and never includes deprecated teacher notes', () => {
         const report = { ...growthReportFixture({ interpretation: '老师核对后的解读\n补充具体观察。' }), teacher_note: '废弃的历史寄语' }
         const definition = growthReportPdfDefinition(report)
@@ -93,6 +101,18 @@ describe('direct PDF download', () => {
         await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
         expect(URL.createObjectURL).not.toHaveBeenCalled()
         expect(link.click).not.toHaveBeenCalled()
+    })
+
+    it('packs separate PDFs even for students with identical names', async () => {
+        const { unzipSync } = await import('fflate')
+        await downloadClassReports([growthReportFixture(), growthReportFixture({student_id:12})], {
+            signal:new AbortController().signal, canDownload:()=>true, family:true,
+        }, vi.fn())
+        const blob = vi.mocked(URL.createObjectURL).mock.calls[0]![0] as Blob
+        const entries = unzipSync(new Uint8Array(await blob.arrayBuffer()))
+        expect(Object.keys(entries)).toHaveLength(2)
+        expect(Object.keys(entries)[0]).toContain('课堂小记')
+        expect(link.download).toContain('家长版')
     })
 
     it('propagates generation failure without creating a download', async () => {

@@ -6,6 +6,9 @@ import type {
 } from '@/types/studentGrowth'
 
 export const studentGrowthApi = {
+    previewClassReports(data: GrowthReportQuery & { class_id: number; student_ids: number[] }, signal: AbortSignal) {
+        return post<{ reports: GrowthReport[] }>('/student/growth-reports/preview', data, { signal })
+    },
     getReport(studentId: number, query: GrowthReportQuery, signal?: AbortSignal): Promise<ApiResponse<GrowthReport>> {
         return get<GrowthReport>(`/student/${studentId}/growth-report`, query, { signal })
     },

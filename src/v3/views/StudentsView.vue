@@ -2,19 +2,39 @@
     <div class="students-view">
         <PageHeader eyebrow="STUDENT MANAGEMENT" title="学生管理"
             :description="supportsStudentGroups ? `${studentCards.length} 名学生 · ${groupChips.length} 个小组` : `${studentCards.length} 名学生 · 基础学生名单`">
-            <template #actions>
+            <template v-if="hasActiveClass && studentCards.length" #actions>
+                <router-link v-if="hasActiveClass && canWrite && !isArchivedSemester && session.canAccess('/points')" class="primary-button" to="/students/classroom">
+                    <i-ep-monitor aria-hidden="true" />课堂模式
+                </router-link>
                 <router-link v-if="session.canAccess('/students/collection-tasks')" class="ghost-button" to="/students/collection-tasks">
                     <i-ep-tickets aria-hidden="true" />
                     作业收交清单
                 </router-link>
-                <button type="button" class="primary-button" :disabled="!hasActiveClass || !canPrepare" @click="openAddStudentDialog('single')">
+                <button type="button" class="ghost-button" :disabled="!hasActiveClass || !canPrepare" @click="openAddStudentDialog('single')">
                     <i-ep-plus aria-hidden="true" />
                     添加学生
                 </button>
             </template>
         </PageHeader>
 
-        <section class="control-panel" aria-label="搜索与筛选学生">
+        <section v-if="studentsError" class="student-start" role="alert">
+            <h2>班级名单加载失败</h2>
+            <button type="button" class="ghost-button" @click="loadStudentData">重新加载</button>
+        </section>
+        <section v-else-if="!hasActiveClass || (!studentCards.length && !loading)" class="student-start">
+            <i-ep-school aria-hidden="true" />
+            <h2>{{ !hasActiveClass ? '先创建一个班级' : '添加第一位学生' }}</h2>
+            <p>{{ !hasActiveClass ? '填写班级和学期名称，就能开始准备学生名单。' : canWrite ? '添加学生后，可以点名、评分和查看课堂记录。' : canPrepare ? '可以先逐个录入学生，准备好后再开启试用。' : '当前仅可查看已有名单。' }}</p>
+            <div v-if="canPrepare">
+                <button v-if="!hasActiveClass" type="button" class="primary-button" @click="createFirstClass">创建班级</button>
+                <template v-else>
+                    <button type="button" class="primary-button" @click="openAddStudentDialog('single')">添加学生</button>
+                    <button v-if="canImportExport" type="button" class="ghost-button" @click="openAddStudentDialog('excel')">导入 Excel 名单</button>
+                </template>
+            </div>
+        </section>
+
+        <section v-else class="control-panel" aria-label="搜索与筛选学生">
             <div class="control-toolbar">
                 <label class="search-box">
                     <i-ep-search class="search-box__icon" aria-hidden="true" />
@@ -30,6 +50,9 @@
                     </button>
                     <template #dropdown>
                         <el-dropdown-menu>
+                            <el-dropdown-item v-if="canViewGrowthReports && canImportExport" :disabled="!studentCards.length || loading" @click="classReportsVisible = true">
+                                批量成长报告
+                            </el-dropdown-item>
                             <el-dropdown-item v-if="supportsStudentGroups" @click="openGroupManageDialog">管理分组</el-dropdown-item>
                             <el-dropdown-item v-if="supportsStudentGroups" :disabled="!canManageGroups || !canWrite || loading || isArchivedSemester || randomGroupingSaving || !studentCards.length"
                                 @click="openRandomGroupDialog">自动分组</el-dropdown-item>
@@ -57,7 +80,7 @@
             <span>当前为归档学期，可继续查看学生与分组信息，积分相关操作暂不可用。</span>
         </div>
 
-        <section class="students-layout">
+        <section v-if="hasActiveClass && (studentCards.length || loading)" class="students-layout">
             <StudentsListPanel class="student-panel" :has-active-class="hasActiveClass"
                 :groups="visibleGroupChips" :is-all-selected="isAllFilteredStudentsSelected" :layout-mode="layoutMode"
                 :loading="loading" :multi-select-enabled="multiSelectEnabled" :selected-student-ids="selectedStudentIds"
@@ -83,35 +106,42 @@
                             <i-ep-check v-if="sortBy === option.value" aria-hidden="true" />
                         </el-option>
                     </el-select>
+                    <button v-if="scoreOrder" type="button" class="ghost-button" @click="scoreOrder = undefined">按最新积分重排</button>
                 </template>
             </StudentsListPanel>
 
             <aside v-if="!isCompactViewport" class="side-column">
+                <ScoreReceipt :result="lastScore?.label" :pending="pendingScore?.label" :disabled="pointsApplying || !canScore"
+                    @undo="undoScore" @retry="retryScore" />
                 <StudentsSelectionPanel :class-id="activeClassId" :is-archived-semester="isArchivedSemester"
                     :points-applying="pointsApplying || loading" :selected-student="selectedStudent"
                     :selected-students="selectedStudents" :status-label="selectionStatusLabel"
-                    :title="selectedPanelTitle" @locate-student="handleLocateStudent"
+                    :title="selectedPanelTitle" :can-view-portfolio="canViewPortfolio" @portfolio="openPortfolio" @locate-student="handleLocateStudent"
                     @clear-selected-students="handleClearSelectedStudents" @open-points="openPointsSelectorForSelected"
                     @remove-selected-student="handleRemoveSelectedStudent" />
             </aside>
         </section>
 
-        <div v-if="isCompactViewport && selectedStudents.length" class="students-mobile-actions" aria-label="已选学生操作">
+        <div v-if="isCompactViewport && (selectedStudents.length || lastScore || pendingScore)" class="students-mobile-actions" aria-label="已选学生操作">
+            <ScoreReceipt :result="lastScore?.label" :pending="pendingScore?.label" :disabled="pointsApplying || !canScore"
+                @undo="undoScore" @retry="retryScore" />
+            <template v-if="selectedStudents.length && !pendingScore">
             <button type="button" class="students-selection-summary" @click="selectionDetailsVisible = true">
-                <span aria-live="polite">已选 {{ selectedStudents.length }} 人</span>
+                <span aria-live="polite">已选 {{ selectedStudents.length }} 人<small v-if="hiddenSelectionCount">含筛选外 {{ hiddenSelectionCount }} 人</small></span>
                 <i-ep-arrow-right aria-hidden="true" />
             </button>
             <button type="button" class="students-points-button is-plus" :disabled="!canWrite || isArchivedSemester || pointsApplying || loading"
                 @click="openPointsSelectorForSelected({ tab: 'plus' })"><i-ep-plus aria-hidden="true" />加分</button>
             <button type="button" class="students-points-button" :disabled="!canWrite || isArchivedSemester || pointsApplying || loading"
                 @click="openPointsSelectorForSelected({ tab: 'minus' })"><i-ep-minus aria-hidden="true" />扣分</button>
+            </template>
         </div>
 
         <AppDialogShell v-model="selectionDetailsVisible" title="当前选择" width="480px">
             <StudentsSelectionPanel v-if="selectionDetailsVisible" :class-id="activeClassId"
                 :is-archived-semester="isArchivedSemester" :points-applying="pointsApplying || loading"
                 :selected-student="selectedStudent" :selected-students="selectedStudents"
-                :status-label="selectionStatusLabel" :title="selectedPanelTitle"
+                :status-label="selectionStatusLabel" :title="selectedPanelTitle" :can-view-portfolio="canViewPortfolio" @portfolio="openPortfolio"
                 @locate-student="handleLocateStudent" @clear-selected-students="handleClearSelectedStudents"
                 @open-points="openPointsSelectorForSelected" @remove-selected-student="handleRemoveSelectedStudent" />
         </AppDialogShell>
@@ -134,10 +164,19 @@
 
         <StudentsEditDialog v-model="editStudentVisible" :student="editingStudent" @save="handleSaveStudentEdit" />
 
+        <StudentPortfolioDialog v-if="canViewPortfolio && portfolioVisible && selectedStudent && activeClassId && activeSemesterId"
+            :key="selectedStudent.id" :class-id="activeClassId" :semester-id="activeSemesterId" :student="selectedStudent"
+            :writable="canWrite && activeSemesterStatus === 1" @close="portfolioVisible = false" @report="openPortfolioReport" />
+
+        <ClassReportsDialog v-if="canViewGrowthReports && canImportExport && classReportsVisible && activeClassId && activeSemesterId"
+            :class-id="activeClassId" :semester-id="activeSemesterId" :students="studentCards" :selected="selectedStudentIds"
+            @close="classReportsVisible = false" />
+
         <StudentGrowthReportDialog v-if="canViewGrowthReports && reportStudent && activeSemesterId && activeClassId"
             :key="`${cacheStore.profile?.id}:${activeClassId}:${activeSemesterId}:${reportStudent.id}`"
             :model-value="true" :student-id="reportStudent.id" :student-name="reportStudent.name" :class-id="activeClassId"
-            :semester-id="activeSemesterId" @update:model-value="!$event && (reportStudent = null)" />
+            :semester-id="activeSemesterId" :next-name="nextStudent?.name" :period="reportPeriod" :initial-report-id="reportId"
+            @next="nextReport" @update:model-value="!$event && (reportStudent = null)" />
 
         <StudentsConfirmDialog v-model="deleteStudentDialogVisible" title="删除学生" eyebrow="风险操作"
             description="删除学生后将同步移除其相关分组关系，请确认当前操作。" :message="deleteStudentMessage" confirm-text="确认删除"
@@ -150,10 +189,13 @@
 </template>
 
 <script setup lang="ts">
+import { useAgentPage } from '@/v3/composables/useAgentPage'
 import PageHeader from "@/components/common/PageHeader.vue";
 import { useBusinessAccess } from "@/composables/useBusinessAccess";
 import type { UiGender, UiStudent } from "@/components/class/ClassStudentList.vue";
 import { ApiRequestError } from "@/types/api";
+import { useClassScoring } from "@/v3/composables/useClassScoring";
+import ScoreReceipt from "@/v3/components/students/ScoreReceipt.vue";
 import { pointsManager } from "@/managers/points";
 import { studentManager } from "@/managers/student";
 import { useCacheStore } from "@/stores/cacheStore";
@@ -169,6 +211,8 @@ import type {
     StudentsSortOption
 } from "@/types/student";
 import { ElMessage } from "element-plus";
+import { inject } from "vue"
+import { routeLocationKey } from "vue-router"
 import { pinyin } from "pinyin-pro";
 import StudentsAddDialog, { type StudentAddMode } from "@/v3/components/students/StudentsAddDialog.vue";
 import StudentsConfirmDialog from "@/v3/components/students/StudentsConfirmDialog.vue";
@@ -183,7 +227,7 @@ import StudentsListPanel, {
 } from "@/v3/components/students/StudentsListPanel.vue";
 import StudentsPointsRuleDialog from "@/v3/components/students/StudentsPointsRuleDialog.vue";
 import StudentsSelectionPanel from "@/v3/components/students/StudentsSelectionPanel.vue";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AppDialogShell from "@/v3/components/AppDialogShell.vue";
 
 /** 定义学生页展示布局模式。 */
@@ -214,18 +258,29 @@ const { canWrite, canPrepare, canImportExport, supportsStudentGroups, canManageG
     allowWrite, allowPrepare, allowImportExport, allowGrowthReports, allowStudentGroups, allowManageGroups } = useBusinessAccess()
 const cacheStore = useCacheStore()
 const session = useSessionStore()
+const route = inject(routeLocationKey, null)
 const loading = ref(false)
 const students = ref<StudentDTO[]>([])
 const groups = ref<StudentGroupDTO[]>([])
 const keyword = ref("")
 const selectedGroupId = ref<number | null>(null)
 const selectedStudentIds = ref<number[]>([])
-const pointsFeedback = ref<{ studentIds: number[], sign: "plus" | "minus" } | null>(null)
-let pointsFeedbackTimeout: ReturnType<typeof setTimeout> | undefined
+const studentsError = ref(false)
+const scoreOrder = ref<Map<number, number>>()
+const { applying: pointsApplying, score, writable: canScore, feedback: pointsFeedback, clearFeedback: clearPointsFeedback,
+    pending: pendingScore, last: lastScore, undo: undoScore, retry: retryScore } = useClassScoring(wallets => {
+    if (sortBy.value.startsWith("points-") && !scoreOrder.value) {
+        scoreOrder.value = new Map(studentCards.value.map(item => [item.id, item.totalPoints]))
+    }
+    const byId = new Map(wallets.map(wallet => [wallet.student_id, wallet]))
+    students.value = students.value.map(student => {
+        const wallet = byId.get(student.id)
+        return wallet ? { ...student, total_points: wallet.total_points, available_points: wallet.available_points } : student
+    })
+})
 
-function clearPointsFeedback(): void {
-    clearTimeout(pointsFeedbackTimeout)
-    pointsFeedback.value = null
+function createFirstClass() {
+    window.dispatchEvent(new Event("ta:create-class"))
 }
 const multiSelectEnabled = ref(false)
 const studentSearchIndexMap = ref<Map<number, StudentSearchIndexItem>>(new Map())
@@ -239,13 +294,43 @@ const randomGroupingError = ref("")
 const editStudentVisible = ref(false)
 const deleteStudentDialogVisible = ref(false)
 const editingStudent = ref<UiStudent | null>(null)
+const StudentPortfolioDialog = defineAsyncComponent(() => import("@/v3/components/students/StudentPortfolioDialog.vue"))
+const ClassReportsDialog = defineAsyncComponent(() => import("@/v3/components/students/ClassReportsDialog.vue"))
+const portfolioVisible = ref(false)
+const classReportsVisible = ref(false)
+const canViewPortfolio = computed(() => !session.isCommonSubscription && !session.isPreparation && session.canAccess("/points"))
 const reportStudent = ref<StudentCardItem | null>(null)
+const reportId = ref<number>()
+const reportPeriod = ref<{ from: string; to: string }>()
+const nextStudent = computed(() => {
+    const index = filteredStudents.value.findIndex(student => student.id === reportStudent.value?.id)
+    return index >= 0 ? filteredStudents.value[index + 1] : undefined
+})
+
+function openPortfolio() {
+    if (!selectedStudent.value || !canViewPortfolio.value) return
+    selectionDetailsVisible.value = false
+    portfolioVisible.value = true
+}
+
+function openPortfolioReport(id?: number) {
+    if (!selectedStudent.value || !canViewGrowthReports.value) return
+    portfolioVisible.value = false
+    openGrowthReport(selectedStudent.value)
+    reportId.value = id
+}
+
+function nextReport(period: { from: string; to: string }) {
+    if (!canViewGrowthReports.value || !nextStudent.value) return
+    reportPeriod.value = period
+    reportId.value = undefined
+    reportStudent.value = nextStudent.value
+}
 const pendingDeleteStudent = ref<StudentCardItem | null>(null)
 const ruleGroups = ref<RuleGroup[]>([])
 const selectorVisible = ref(false)
 const selectorTab = ref<PointsSelectorTab>("plus")
 const selectorTargets = ref<number[]>([])
-const pointsApplying = ref(false)
 const ruleGroupsLoading = ref(false)
 const ruleGroupsError = ref("")
 const selectionDetailsVisible = ref(false)
@@ -299,7 +384,10 @@ const layoutMode = computed<LayoutMode>({
 /** 返回当前学生页的排序缓存值。 */
 const sortBy = computed<StudentsSortOption>({
     get: () => cacheStore.getStudentsSort() ?? "points-desc",
-    set: (value) => cacheStore.setStudentsSort(value)
+    set: (value) => {
+        scoreOrder.value = undefined
+        cacheStore.setStudentsSort(value)
+    }
 })
 
 const studentSortOptions: Array<{ value: StudentsSortOption, label: string }> = [
@@ -531,8 +619,9 @@ const filteredStudents = computed<StudentCardItem[]>(() => {
         return sortedList
     }
 
+    const scoreForSort = (student: StudentCardItem) => scoreOrder.value?.get(student.id) ?? student.totalPoints
     if (sortBy.value === "points-asc") {
-        sortedList.sort((left, right) => left.totalPoints - right.totalPoints)
+        sortedList.sort((left, right) => scoreForSort(left) - scoreForSort(right))
         return sortedList
     }
 
@@ -540,8 +629,13 @@ const filteredStudents = computed<StudentCardItem[]>(() => {
         return sortedList
     }
 
-    sortedList.sort((left, right) => right.totalPoints - left.totalPoints)
+    sortedList.sort((left, right) => scoreForSort(right) - scoreForSort(left))
     return sortedList
+})
+
+const hiddenSelectionCount = computed(() => {
+    const visible = new Set(filteredStudents.value.map(student => student.id))
+    return selectedStudentIds.value.filter(id => !visible.has(id)).length
 })
 
 /** 返回当前全部已选中的学生。 */
@@ -581,6 +675,8 @@ const selectedStudent = computed<StudentCardItem | null>(() => {
     return selectedStudents.value[0] ?? null
 })
 
+useAgentPage(() => selectedStudent.value ? { student: selectedStudent.value.id, label: selectedStudent.value.name } : undefined)
+
 /** 返回右侧面板标题。 */
 const selectedPanelTitle = computed<string>(() => {
     if (selectedStudents.value.length > 1) {
@@ -592,6 +688,7 @@ const selectedPanelTitle = computed<string>(() => {
 
 /** 返回右侧面板状态标签文案。 */
 const selectionStatusLabel = computed<string>(() => {
+    if (hiddenSelectionCount.value) return `已选 ${selectedStudents.value.length} 人，含筛选外 ${hiddenSelectionCount.value} 人`
     if (selectedStudents.value.length > 1) {
         return `已选 ${selectedStudents.value.length} 人`
     }
@@ -642,12 +739,13 @@ const uiGroups = computed<UiGroup[]>(() => {
 
 /** 根据当前过滤结果同步多选状态。 */
 function syncSelectedStudents(): void {
-    const visibleStudentIds = new Set(filteredStudents.value.map((student) => student.id))
+    const visibleStudentIds = new Set((multiSelectEnabled.value ? studentCards.value : filteredStudents.value).map((student) => student.id))
     selectedStudentIds.value = selectedStudentIds.value.filter((studentId) => visibleStudentIds.has(studentId))
 }
 
 /** 加载当前班级的学生与分组数据。 */
 async function loadStudentData(): Promise<boolean> {
+    studentsError.value = false
     const requestId = ++studentLoadRequestId
     const classId = activeClassId.value
     const semesterId = cacheStore.getActiveSemesterId()
@@ -672,6 +770,7 @@ async function loadStudentData(): Promise<boolean> {
 
         if (!isCurrent()) return false
 
+        scoreOrder.value = undefined
         students.value = studentList
         groups.value = groupList
 
@@ -687,6 +786,7 @@ async function loadStudentData(): Promise<boolean> {
         return true
     } catch (error) {
         if (!isCurrent()) return false
+        studentsError.value = true
         console.error("加载学生管理数据失败", error)
         ElMessage.error("加载学生管理数据失败")
         return false
@@ -734,7 +834,7 @@ function getPointsTargetLabel(studentIds: number[]): string {
 /** 打开积分规则选择弹窗。 */
 async function openPointsSelector(studentIds: number[], tab: Exclude<PointsSelectorTab, "all">): Promise<void> {
     if (!allowWrite()) return
-    if (pointsApplying.value || loading.value) {
+    if (pointsApplying.value || pendingScore.value || loading.value) {
         return
     }
     if (isArchivedSemester.value) {
@@ -794,32 +894,11 @@ async function handleSelectRule(rule: { id: number, name: string, sign: "plus" |
         return
     }
 
-    const classId = activeClassId.value
-    const semesterId = cacheStore.getActiveSemesterId()
-    const userId = cacheStore.profile?.id
     const targets = [...selectorTargets.value]
-    const isCurrent = () => studentsViewActive && classId === activeClassId.value
-        && semesterId === cacheStore.getActiveSemesterId() && userId === cacheStore.profile?.id
-    clearPointsFeedback()
-    pointsApplying.value = true
-    try {
-        await pointsManager.applyRuleBatch(classId, rule.id, targets, count)
-        if (!isCurrent()) return
-        selectorVisible.value = false
+    const done = await score(targets, rule, count, getPointsTargetLabel(targets))
+    if (done || pendingScore.value) selectorVisible.value = false
+    if (done) {
         ElMessage.success(`已为 ${targets.length} 名学生${targets.length > 1 ? "各" : ""}${rule.sign === "plus" ? "加" : "减"} ${Math.abs(rule.points) * count} 分`)
-    } catch (error) {
-        if (!isCurrent()) return
-        console.error("执行积分操作失败", error)
-        if (!(error instanceof ApiRequestError)) {
-            ElMessage.error(error instanceof Error ? error.message : "执行积分操作失败")
-        }
-        return
-    } finally {
-        pointsApplying.value = false
-    }
-    if (await loadStudentData() && isCurrent()) {
-        pointsFeedback.value = { studentIds: targets, sign: rule.sign }
-        pointsFeedbackTimeout = setTimeout(clearPointsFeedback, 1400)
     }
 }
 
@@ -888,13 +967,7 @@ function toggleMultiSelectEnabled(): void {
 
 /** 切换当前筛选结果的全选状态。 */
 function toggleSelectAllStudents(): void {
-    if (isAllFilteredStudentsSelected.value) {
-        selectedStudentIds.value = []
-        return
-    }
-
-    multiSelectEnabled.value = true
-    selectedStudentIds.value = filteredStudents.value.map((student) => student.id)
+    handleToggleGroupSelection(filteredStudents.value.map(student => student.id))
 }
 
 /** 处理分组筛选切换。 */
@@ -974,6 +1047,8 @@ async function handleApplyRandomGroups(randomGroups: ApplyRandomGroupsReq["group
 /** 打开当前学生的独立成长报告。 */
 function openGrowthReport(student: StudentCardItem): void {
     if (!allowGrowthReports() || !activeClassId.value || !activeSemesterId.value || loading.value) return
+    reportPeriod.value = undefined
+    reportId.value = undefined
     reportStudent.value = student
 }
 
@@ -1162,8 +1237,11 @@ async function handleConfirmGroupImport(payload: { groups: Array<{ groupName: st
 }
 
 watch([activeClassId, () => cacheStore.getActiveSemesterId(), () => cacheStore.profile?.id], async () => {
+    ruleGroups.value = []
+    ruleGroupsError.value = ""
     clearPointsFeedback()
     reportStudent.value = null
+    portfolioVisible.value = classReportsVisible.value = false
     students.value = []
     groups.value = []
     randomGroupVisible.value = false
@@ -1176,8 +1254,21 @@ watch([activeClassId, () => cacheStore.getActiveSemesterId(), () => cacheStore.p
     await loadStudentData()
 }, { immediate: true })
 
+watch([() => route?.query.student, loading], ([id, busy]) => {
+    if (!busy && id && studentCardMap.value.has(Number(id))) {
+        keyword.value = ""
+        selectedGroupId.value = null
+        selectedStudentIds.value = [Number(id)]
+        selectionDetailsVisible.value = isCompactViewport.value
+        if (!isCompactViewport.value) void handleLocateStudent(Number(id))
+    }
+})
+
 watch(canViewGrowthReports, allowed => {
-    if (!allowed) reportStudent.value = null
+    if (!allowed) {
+        reportStudent.value = null
+        classReportsVisible.value = false
+    }
 })
 
 watch(supportsStudentGroups, async supported => {
@@ -1432,11 +1523,25 @@ watch(filteredStudents, () => {
 }
 
 .side-column {
+    display: grid;
+    gap: 12px;
     position: sticky;
     top: 84px;
 }
 
+.student-start {
+    background: var(--ta-surface-solid);
+    border: 1px solid var(--ta-line);
+    border-radius: var(--ta-radius-large);
+    padding: 48px 18px;
+    text-align: center;
+}
+.student-start > svg { width: 38px; height: 38px; color: var(--ta-blue); }
+.student-start h2 { margin: 8px 0; font-size: 20px; }
+.student-start p { margin: 8px 0 20px; font-size: 14px; color: var(--ta-text-secondary); }
+.student-start > div { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
 .students-mobile-actions {
+    flex-wrap: wrap;
     position: fixed;
     left: 10px;
     right: 10px;
@@ -1453,6 +1558,7 @@ watch(filteredStudents, () => {
     box-shadow: var(--ta-shadow-1);
 }
 
+.students-selection-summary small { display: block; color: var(--ta-orange); }
 .students-selection-summary {
     min-width: 0;
     margin-right: auto;
@@ -1489,7 +1595,7 @@ watch(filteredStudents, () => {
     }
 
     .students-view {
-        padding-bottom: 76px;
+        padding-bottom: 136px;
     }
 
     .search-box {
@@ -1521,6 +1627,19 @@ watch(filteredStudents, () => {
     }
 }
 
+@media (max-width: 660px) {
+    .students-view { gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+    .students-view :deep(.page-header__actions) { display: grid; grid-template-columns: repeat(auto-fit,minmax(84px,1fr)); width: 100%; gap: 5px; }
+    .students-view :deep(.page-header__actions > *) { min-width: 0; padding-inline: 4px; font-size: 13px; }
+    .students-view :deep(.page-header__actions svg) { display: none; }
+    .students-view :deep(.page-header__copy p) { display: none; }
+    .group-filter { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .students-filter-button { flex: none; }
+    .control-panel { min-width: 0; gap: 6px; }
+    .students-mobile-actions { padding: 7px; gap: 5px; }
+    .students-mobile-actions button { padding-inline: 7px; }
+    .students-selection-summary { font-size: 13px; white-space: normal; }
+}
 @media (prefers-reduced-motion: reduce) {
     .students-manage-button,
     .students-filter-button,

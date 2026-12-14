@@ -1,5 +1,6 @@
 import { pointsApi } from '@/api/points'
 import type {
+    BatchPointsReq, BatchPointsResult,
     ExportPointsRecordsPreviewReq,
     ExportPointsRecordsPreviewResp,
     GetClassRankingQuery,
@@ -29,6 +30,7 @@ export type UiPointsRule = {
     sign: PointsRuleSign
     groupId: number
     groupName: string
+    pinned?: boolean
 }
 
 function toNumber(v: unknown, fallback = 0): number {
@@ -57,7 +59,7 @@ export function flattenRuleGroups(groups: RuleGroup[]): UiPointsRule[] {
         for (const r of rules) {
             const id = toNumber(r.id, 0)
             const name = (r.name ?? '').trim()
-            if (!id || !name) continue
+            if (!id || !name || r.disabled) continue
             flat.push({
                 id,
                 name,
@@ -66,6 +68,7 @@ export function flattenRuleGroups(groups: RuleGroup[]): UiPointsRule[] {
                 sign: inferRuleSign(r),
                 groupId,
                 groupName,
+                pinned: r.pinned,
             })
         }
     }
@@ -173,13 +176,18 @@ export const pointsManager = {
         return resp.data ?? {}
     },
 
-    async applyRuleBatch(classId: number, ruleId: number, studentIds: number[], count = 1): Promise<void> {
-        const ids = studentIds.filter(id => id > 0)
-        if (ids.length === 0) return
-        // 简单串行，避免并发过高导致后端限流/失败
-        for (const sid of ids) {
-            await this.applyRule(classId, ruleId, sid, count)
+    async applyRuleBatch(request: BatchPointsReq): Promise<BatchPointsResult> {
+        if (!Number.isInteger(request.count) || request.count < 1 || request.count > 100) {
+            throw new Error('应用次数须为 1–100 的整数')
         }
+        if (!request.class_id || !request.semester_id || !request.student_ids.length || !request.client_request_id) {
+            throw new Error('请先选择班级、学期和学生')
+        }
+        return (await pointsApi.applyRuleBatch(request)).data
+    },
+
+    async undoBatch(operationId: number, classId: number, semesterId: number): Promise<BatchPointsResult> {
+        return (await pointsApi.undoBatch(operationId, classId, semesterId)).data
     },
 
     async undoApply(applyId: number): Promise<Wallet> {

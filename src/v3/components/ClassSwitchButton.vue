@@ -7,14 +7,13 @@
 
     <AppDialogShell
         v-model="dialogVisible"
-        title="切换班级"
-        eyebrow="主导航"
-        description="选择当前要进入的班级，切换后页面会同步更新对应班级和学期数据。"
+        :title="activeTab === 'create' ? '创建班级' : '切换班级'"
+        :description="activeTab === 'create' ? '创建后将自动进入新班级和第一个学期。' : '选择班级后，页面会同步更新学期和学生名单。'"
         width="520px"
     >
         <div class="switch-dialog">
             <section class="surface-card">
-                <div class="tab-row">
+                <div v-if="classOptions.length || classesLoading" class="tab-row">
                     <button type="button" class="tab-button" :class="{ 'is-active': activeTab === 'switch' }" @click="activeTab = 'switch'">
                         切换班级
                     </button>
@@ -47,13 +46,6 @@
                 </div>
 
                 <div v-else class="tab-panel">
-                    <div class="section-head">
-                        <div>
-                            <span class="field-block__label">快速新建班级</span>
-                            <p class="section-head__desc">创建完成后会自动切换到新班级，并同步进入你填写的学期。</p>
-                        </div>
-                    </div>
-
                     <div class="create-form">
                         <label class="field-block">
                             <span class="field-block__label">班级名称</span>
@@ -62,13 +54,13 @@
 
                         <label class="field-block">
                             <span class="field-block__label">学期名称</span>
-                            <el-input v-model="createSemesterName" :disabled="!canCreateClass || createClassLoading" placeholder="例如：2025-2026学年上学期" />
+                            <el-input v-model="createSemesterName" :disabled="!canCreateClass || createClassLoading" placeholder="例如：秋季学期" />
                         </label>
                     </div>
 
                     <div class="create-actions">
                         <button type="button" class="primary-button" :disabled="!canCreateClass || createClassLoading" @click="handleCreateClass">
-                            {{ createClassLoading ? "创建中..." : "创建" }}
+                            {{ createClassLoading ? "创建中…" : "创建并进入" }}
                         </button>
                     </div>
                 </div>
@@ -91,7 +83,7 @@ import { useCacheStore } from "@/stores/cacheStore"
 import type { ClassDTO } from "@/types/class"
 import AppDialogShell from "@/v3/components/AppDialogShell.vue";
 import { ElMessage } from "element-plus"
-import { computed, ref, watch } from "vue"
+import { computed, ref, watch, onMounted, onBeforeUnmount } from "vue"
 
 const { canPrepare, allowPrepare } = useBusinessAccess()
 const cacheStore = useCacheStore()
@@ -134,8 +126,18 @@ const classOptions = computed<ClassOption[]>(() => {
 
 /** 打开班级切换弹窗。 */
 function openDialog(): void {
+    activeTab.value = props.activeClassId ? "switch" : "create"
     dialogVisible.value = true
 }
+
+function createFirstClass() {
+    if (!canPrepare.value) return
+    activeTab.value = "create"
+    dialogVisible.value = true
+}
+
+onMounted(() => globalThis.window?.addEventListener("ta:create-class", createFirstClass))
+onBeforeUnmount(() => globalThis.window?.removeEventListener("ta:create-class", createFirstClass))
 
 /** 重置新建班级表单。 */
 function resetCreateClassForm(): void {
@@ -208,16 +210,13 @@ async function handleCreateClass(): Promise<void> {
     createClassLoading.value = true
     try {
         const created = await classManager.create(className, semesterName)
-        await loadClasses()
-        resetCreateClassForm()
-        ElMessage.success("已创建班级")
-
-        if (typeof created?.id === "number") {
-            selectedClassId.value = created.id
+        if (created?.id) {
+            emit("switched", created.id)
+            dialogVisible.value = false
+        } else {
+            await loadClasses()
+            activeTab.value = "switch"
         }
-
-        activeTab.value = "switch"
-        await loadClasses()
     } finally {
         createClassLoading.value = false
     }
@@ -231,9 +230,9 @@ watch(dialogVisible, async (visible) => {
         return
     }
 
-    activeTab.value = "switch"
     selectedClassId.value = props.activeClassId
     await loadClasses()
+    if (!canCreateClass.value) activeTab.value = "switch"
 })
 </script>
 

@@ -1,3 +1,4 @@
+import { requestId as newRequestId } from '@/utils/requestId'
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type { DrawRecord } from '@/types/lottery'
@@ -16,10 +17,6 @@ function loadInitial(): LotteryHistoryData {
     return {
         byPoolId: {},
     }
-}
-
-function generateId(prefix: string = 'LR'): string {
-    return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
 }
 
 function safeParse(raw: string | null): unknown {
@@ -197,27 +194,28 @@ export const useLotteryHistoryStore = defineStore('lotteryHistory', () => {
     }
 
     async function addRecord(poolId: string, prizeName: string, classId?: number): Promise<DrawRecord> {
+        const saved = await addRound(poolId, [{ prizeName }], classId)
+        return saved[0]!
+    }
+
+    async function addRound(poolId: string, results: Pick<DrawRecord, 'prizeName' | 'studentId' | 'studentName'>[], classId?: number) {
         assertWriteAccess()
         const validClassId = assertClassId(classId)
         if (hydratedClassId !== validClassId || hydratedKey !== getStorageKey(validClassId)) hydrate(validClassId)
         const pid = String(poolId ?? '').trim()
-        const name = String(prizeName ?? '').trim()
         if (!pid) throw new Error('奖池 ID 无效')
-        if (!name) throw new Error('奖品名称不能为空')
-
-        const r: DrawRecord = {
-            id: generateId('R'),
-            prizeId: name,
-            prizeName: name,
-            drawnAt: Date.now(),
-            syncPending: true,
-            studentClassId: validClassId,
-        }
+        if (!results.length || results.length > 200 || results.some(r => !r.prizeName.trim())) throw new Error('奖品名称或数量无效')
+        const drawnAt = Date.now()
+        const added: DrawRecord[] = results.map(item => ({
+            ...item, id: 'R-' + newRequestId(), prizeId: item.prizeName.trim(), prizeName: item.prizeName.trim(),
+            drawnAt, syncPending: true, studentClassId: validClassId,
+        }))
         if (!data.value.byPoolId[pid]) data.value.byPoolId[pid] = []
-        data.value.byPoolId[pid]!.unshift(r)
+        data.value.byPoolId[pid]!.unshift(...added)
         persist()
         await syncRecords(pid)
-        return getRecords(pid, validClassId).find(record => record.id === r.id) ?? r
+        const saved = new Map(getRecords(pid, validClassId).map(record => [record.id, record]))
+        return added.map(record => saved.get(record.id) ?? record)
     }
 
     async function clearRecords(poolId: string, classId?: number): Promise<void> {
@@ -262,6 +260,7 @@ export const useLotteryHistoryStore = defineStore('lotteryHistory', () => {
         hydrate,
         getRecords,
         addRecord,
+        addRound,
         clearRecords,
         loadRecords,
         updateStudent,

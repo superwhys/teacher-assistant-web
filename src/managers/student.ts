@@ -1,6 +1,17 @@
 import { studentApi } from "@/api/student"
 import type { ApiGender, ApplyRandomGroupsReq, CreateStudentReq, StudentDTO, StudentGroupDTO } from "@/types/student"
 
+// 分组接口只返回名称。需要成员时以当前名册的 group_id 为准。
+export function groupsWithMembers(groups: StudentGroupDTO[], students: StudentDTO[]) {
+    const members = new Map<number, StudentDTO[]>()
+    for (const student of students) {
+        if (!student.group_id) continue
+        if (!members.has(student.group_id)) members.set(student.group_id, [])
+        members.get(student.group_id)!.push(student)
+    }
+    return groups.map(group => ({ ...group, students: members.get(group.id ?? 0) ?? [] }))
+}
+
 export const studentManager = {
     // delete 删除学生
     async delete(studentId: number): Promise<void> {

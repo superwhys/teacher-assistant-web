@@ -57,23 +57,6 @@
 
         <main class="main-view__main">
             <div class="main-view__sticky-top">
-                <div class="mobile-topbar">
-                    <div class="mobile-brand">
-                        <BrandLogo class="brand-card__badge" />
-                        <strong>教师助手</strong>
-                    </div>
-                    <div class="mobile-actions">
-                        <button v-if="platformNavItems.length" type="button" class="mobile-platform-trigger"
-                            :aria-expanded="platformNavigationOpen" @click="platformNavigationOpen = true">
-                            <Key aria-hidden="true" />
-                            平台管理
-                        </button>
-                        <RouterLink v-if="sessionStore.canAccess('/settings')" to="/settings" class="mobile-account" aria-label="进入设置">
-                            {{ userInitial }}
-                        </RouterLink>
-                    </div>
-                </div>
-
                 <header class="main-view__header">
                     <div v-if="isPlatformPage" class="platform-context">
                         <span>平台管理</span>
@@ -83,7 +66,7 @@
                     <div v-else class="context-bar">
                         <ClassSwitchButton :active-class-id="activeClassId" :trigger-label="currentClassName"
                             @switched="handleClassSwitched" />
-                        <SemesterSwitchButton :active-class-id="activeClassId" :current-semester-id="currentSemesterId"
+                        <SemesterSwitchButton v-if="activeClassId" :active-class-id="activeClassId" :current-semester-id="currentSemesterId"
                             :trigger-label="currentSemesterName" @switched="handleSemesterSwitched" />
                         <span class="context-divider" aria-hidden="true" />
                         <span v-for="item in statusChips" :key="item.id" class="context-status"
@@ -92,52 +75,64 @@
                         </span>
                     </div>
 
-                    <span v-if="isPlatformPage" class="platform-role-badge"><Lock aria-hidden="true" />超级管理员</span>
-                    <div v-else class="header-actions">
-                        <button type="button" class="header-actions__button is-icon" aria-label="立即锁屏"
+                    <div class="header-actions">
+                        <span v-if="isPlatformPage" class="platform-role-badge"><Lock aria-hidden="true" />超级管理员</span>
+                        <button v-if="platformNavItems.length" type="button" class="header-actions__button mobile-platform-trigger"
+                            aria-label="平台管理" @click="platformNavigationOpen = true"><Key aria-hidden="true" /></button>
+                        <button type="button" class="header-actions__button is-icon" aria-label="全局搜索" title="全局搜索 ⌘ K" @click="searchVisible = true">
+                            <i-ep-search aria-hidden="true" />
+                        </button>
+                        <button v-if="!isPlatformPage" type="button" class="header-actions__button is-icon" aria-label="立即锁屏"
                             title="立即锁屏" @click="lockNow">
                             <Lock aria-hidden="true" />
                         </button>
-                        <RouterLink v-if="sessionStore.entitlementState !== 'permanent'" to="/subscription"
-                            class="header-actions__button" aria-label="查看角色开通与续费">
-                            <span>开通 / 续费</span>
+                        <RouterLink v-if="!isPlatformPage && sessionStore.entitlementState !== 'permanent'" to="/subscription"
+                            class="header-actions__button subscribe-link" aria-label="查看角色开通与续费">
+                            开通 / 续费
                         </RouterLink>
-                        <RouterLink v-if="sessionStore.canAccess('/settings')" to="/settings" class="header-actions__button header-settings-link">
-                            <Setting aria-hidden="true" />
-                            <span>进入设置</span>
+                        <RouterLink v-if="!isPlatformPage && sessionStore.canWrite && currentSemesterStatus === 1 && sessionStore.canAccess('/students/classroom') && sessionStore.canAccess('/points') && route.path !== '/students/classroom'"
+                            to="/students/classroom" class="header-actions__button header-points-link">
+                            <i-ep-monitor aria-hidden="true" />课堂模式
                         </RouterLink>
-                        <RouterLink v-if="sessionStore.canAccess('/points')" to="/points" class="header-actions__button header-points-link" aria-label="进入积分中心">
-                            <StarFilled aria-hidden="true" />
-                            <span>进入积分中心</span>
-                        </RouterLink>
+                        <AgentAssistant v-if="!isPlatformPage && sessionStore.canUseAgent && cacheStore.isAuthenticated && !cacheStore.isLocked"
+                            ref="assistant" :selection="agentSelection" :can-access="sessionStore.canAccess" @navigate="router.push($event)"
+                            :class-id="activeClassId" :class-name="currentClassName" :page="route.path"
+                            :semester-id="currentSemesterId" :semester-name="currentSemesterName"
+                            :user-id="cacheStore.profile?.id" :can-write="sessionStore.canWrite && currentSemesterStatus === 1" />
                     </div>
                 </header>
-
-                <div v-if="!isPlatformPage && (showEntitlementNotice || showMiniProgramNotice)" class="main-view__notices">
-                    <AccountEntitlementNotice v-if="showEntitlementNotice" />
-                    <AppNoticeBar v-if="showMiniProgramNotice" title="尚未绑定小程序"
-                        description="前往设置页完成绑定，即可在小程序中使用当前账号。" tone="warning">
-                        <template #action>
-                            <RouterLink class="app-notice-bar__action"
-                                :to="sessionStore.canAccess('/settings') ? '/settings#mini-program-binding' : '/settings/mini-program'">
-                                前往绑定
-                            </RouterLink>
-                        </template>
-                    </AppNoticeBar>
-                </div>
-
                 <div v-if="!isPlatformPage && showTimerStrip" class="main-view__timer-strip">
                     <FloatingTimerStrip :caption="timerStrip.caption" :title="timerStrip.title"
                         :countdown="timerStrip.countdown" :progress="timerStrip.progress" :paused="timerStrip.paused"
                         @open="openTimerPage" />
                 </div>
+            </div>
 
+            <div v-if="classesError && !isPlatformPage" class="main-view__notices" role="alert">
+                <AppNoticeBar title="班级列表加载失败" description="请重新同步班级和学期后再操作。" tone="warning">
+                    <template #action><button class="ghost-button" type="button" @click="loadCurrentClassAndSemesterInfo()">重新加载</button></template>
+                </AppNoticeBar>
+            </div>
+
+            <div v-if="!isPlatformPage && (showEntitlementNotice || showMiniProgramNotice)" class="main-view__notices">
+                <AccountEntitlementNotice v-if="showEntitlementNotice" />
+                <AppNoticeBar v-if="showMiniProgramNotice" title="尚未绑定小程序"
+                    description="前往设置页完成绑定，即可在小程序中使用当前账号。" tone="warning">
+                    <template #action>
+                        <RouterLink class="app-notice-bar__action"
+                            :to="sessionStore.canAccess('/settings') ? '/settings#mini-program-binding' : '/settings/mini-program'">
+                            前往绑定
+                        </RouterLink>
+                    </template>
+                </AppNoticeBar>
             </div>
 
             <section class="main-view__content" :aria-label="route.path === '/settings/mini-program' ? '绑定小程序' : currentNavItem?.label || '内容区'">
-                <RouterView />
+                <RouterView v-if="isPlatformPage || (!classesError && !initializingClasses) || !requiresClass" />
+                <div v-else-if="initializingClasses" role="status">正在同步班级和学期…</div>
             </section>
 
+            <WorkspaceSearch v-if="searchVisible && !cacheStore.isLocked" :class-id="activeClassId" @close="searchVisible = false" />
             <nav v-if="navItems.length" class="mobile-nav" aria-label="手机主导航">
                 <RouterLink v-for="item in navItems" :key="`mobile-${item.id}`" :to="item.to"
                     class="mobile-nav__item" :class="{ 'is-active': currentNavItem?.id === item.id }">
@@ -156,12 +151,6 @@
                     </RouterLink>
                 </nav>
             </AppDialogShell>
-
-            <AgentAssistant v-if="!isPlatformPage && sessionStore.canUseAgent && cacheStore.isAuthenticated && !cacheStore.isLocked"
-                :class-id="activeClassId" :class-name="currentClassName"
-                :semester-id="currentSemesterId" :semester-name="currentSemesterName"
-                :user-id="cacheStore.profile?.id"
-                :can-write="sessionStore.canWrite && currentSemesterStatus === 1" />
 
             <div v-if="cacheStore.isAuthenticated && unlockDialogVisible" class="lock-overlay">
                 <div class="lock-card">
@@ -219,7 +208,7 @@ import {
 } from "@element-plus/icons-vue";
 import BrandLogo from "@/components/common/BrandLogo.vue";
 import AppDialogShell from "@/v3/components/AppDialogShell.vue";
-import AgentAssistant from "@/v3/components/agent/AgentAssistant.vue";
+import { agentDraftKey, agentSelectionKey, type AgentSelection } from "@/v3/composables/useAgentPage";
 import AppNoticeBar from "@/v3/components/AppNoticeBar.vue";
 import AccountEntitlementNotice from "@/v3/components/settings/AccountEntitlementNotice.vue";
 import SettingsProfileNameEditor from "@/v3/components/settings/SettingsProfileNameEditor.vue";
@@ -234,7 +223,7 @@ import { getTeachersDayWelcomeStorageKey, isTeachersDay } from "@/utils/teachers
 import { useSharedTimer, useStageTimer } from "@/v3/composables/useToolsWorkspace";
 import type { ClassDTO, SemesterDTO } from "@/types/class";
 import { ElMessage } from "element-plus";
-import { computed, onMounted, ref, watch, type Component } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch, type Component } from "vue";
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
 import { isPlatformPath } from "@/utils/platformAccess";
 
@@ -258,6 +247,11 @@ const route = useRoute();
 const router = useRouter()
 const cacheStore = useCacheStore()
 const sessionStore = useSessionStore()
+const AgentAssistant = defineAsyncComponent(() => import("@/v3/components/agent/AgentAssistant.vue").then(module => module.default))
+const assistant = ref<InstanceType<typeof AgentAssistant>>()
+const agentSelection = shallowRef<AgentSelection>()
+provide(agentSelectionKey, agentSelection)
+provide(agentDraftKey, () => assistant.value?.openDraft)
 const isPlatformPage = computed(() => isPlatformPath(route.path))
 const platformNavigationOpen = ref(false)
 const showEntitlementNotice = computed(() => route.path !== "/settings" && route.path !== "/subscription"
@@ -266,7 +260,27 @@ const showMiniProgramNotice = computed(() => cacheStore.profile?.wechatBound ===
 const { closeTimerFinishedDialog, timerDisplayTime, timerFinishedDialogVisible, timerProgressPercent, timerState } = useSharedTimer()
 const { state: stageTimerState, timerMode, progress: stageProgress, displayTime: stageDisplayTime } = useStageTimer()
 const classes = ref<ClassDTO[]>([])
-const classesLoading = ref(false)
+const WorkspaceSearch = defineAsyncComponent(() => import("@/v3/components/WorkspaceSearch.vue"))
+const searchVisible = ref(false)
+const classesError = ref(false)
+const initializingClasses = ref(true)
+const requiresClass = computed(() => ["/students", "/points", "/tools", "/shop", "/dashboard"].some(path => route.path.startsWith(path)))
+let classRequest = 0
+
+function handleSearchKey(event: KeyboardEvent) {
+    if (cacheStore.isLocked || event.isComposing || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return
+    if (document.documentElement.classList.contains('ta-projecting') ||
+        Array.from(document.querySelectorAll('[role="dialog"]')).some(dialog => dialog.getClientRects().length)) return
+    event.preventDefault()
+    searchVisible.value = true
+}
+
+onMounted(() => document.addEventListener("keydown", handleSearchKey))
+onBeforeUnmount(() => {
+    classRequest++
+    document.removeEventListener("keydown", handleSearchKey)
+})
+watch([() => cacheStore.isLocked, () => route.path], () => { searchVisible.value = false })
 const ASIDE_COLLAPSED_STORAGE_KEY = "teacher-assistant-aside-collapsed"
 const teachersDayDialogVisible = ref(false)
 const teachersDayDialogOpened = ref(false)
@@ -358,6 +372,7 @@ const currentSemesterId = computed<number | null>(() => {
 
 /** 返回顶部状态标签。 */
 const statusChips = computed<ChipItem[]>(() => {
+    if (!activeClassId.value || !currentSemesterStatus.value) return []
     if (currentSemesterStatus.value === 1) {
         return [
             { id: "latest", label: "最新学期", toneClass: "status-chip--sky" },
@@ -385,47 +400,6 @@ async function refreshUserProfile(): Promise<void> {
     } finally {
         userProfileRefreshing.value = false
     }
-}
-
-/** 加载班级列表。 */
-async function loadClasses(): Promise<void> {
-    if (classesLoading.value) {
-        return
-    }
-
-    classesLoading.value = true
-    try {
-        classes.value = await classManager.list()
-    } finally {
-        classesLoading.value = false
-    }
-}
-
-/** 判断当前班级选项中是否包含指定班级。 */
-function hasClassOption(classId: number | null): boolean {
-    if (typeof classId !== "number") {
-        return false
-    }
-
-    return classOptions.value.some((item) => item.id === classId)
-}
-
-/** 等待一小段时间后继续执行。 */
-function waitForNextClassRefresh(delayMs: number): Promise<void> {
-    return new Promise((resolve) => {
-        window.setTimeout(resolve, delayMs)
-    })
-}
-
-/** 确保班级列表中已经包含指定班级。 */
-async function ensureClassOptionsReady(classId: number | null): Promise<void> {
-    await loadClasses()
-    if (!classId || hasClassOption(classId)) {
-        return
-    }
-
-    await waitForNextClassRefresh(180)
-    await loadClasses()
 }
 
 /** 重置当前学期缓存状态。 */
@@ -514,52 +488,45 @@ function writeSelectedSemesterToCache(semester: SemesterDTO): void {
     )
 }
 
-/** 加载当前班级与学期信息。 */
-async function loadCurrentClassAndSemesterInfo(preferredClassId?: number | null): Promise<void> {
+/** 班级和学期一同提交，迟到的旧账号响应不可覆盖新班级。 */
+async function loadCurrentClassAndSemesterInfo(preferredClassId?: number): Promise<boolean> {
+    const request = ++classRequest
+    const userId = cacheStore.profile?.id
     if (!cacheStore.isAuthenticated) {
         classes.value = []
-        activeClassId.value = null
-        cacheStore.clearActiveClassName()
-        resetSemesterCacheState()
-        return
+        initializingClasses.value = false
+        return false
     }
 
     try {
-        await ensureClassOptionsReady(
-            typeof preferredClassId === "number" ? preferredClassId : activeClassId.value
-        )
-        const validClassIds = new Set(classOptions.value.map((item) => item.id))
-
-        if (activeClassId.value && !validClassIds.has(activeClassId.value)) {
-            activeClassId.value = null
+        const rows = await classManager.list()
+        if (request !== classRequest || cacheStore.profile?.id !== userId) return false
+        if (preferredClassId && !rows.some(row => row.id === preferredClassId && (row.semester?.id || row.semester_id))) {
+            ElMessage.error("未同步到目标班级和学期，请重新选择")
+            return false
         }
-
-        if (!activeClassId.value) {
-            activeClassId.value = classOptions.value[0]?.id ?? null
-        }
-
+        classes.value = rows
+        const id = preferredClassId ?? activeClassId.value
+        const next = classOptions.value.find(item => item.id === id) ?? classOptions.value[0]
+        if (activeClassId.value !== (next?.id ?? null)) activeClassId.value = next?.id ?? null
         syncActiveClassNameToCache()
-        if (!activeClassId.value) {
-            resetSemesterCacheState()
-            return
+        if (next) syncActiveSemesterToCache()
+        else resetSemesterCacheState()
+        classesError.value = false
+        return true
+    } catch {
+        if (request === classRequest) {
+            if (!preferredClassId) classesError.value = true
+            else ElMessage.error("切换班级失败，请重试")
         }
-
-        syncActiveSemesterToCache()
-    } catch (error) {
-        console.error("获取当前班级和学期信息失败", error)
+        return false
+    } finally {
+        if (request === classRequest) initializingClasses.value = false
     }
 }
 
-/** 处理班级切换成功事件。 */
 async function handleClassSwitched(classId: number): Promise<void> {
-    try {
-        activeClassId.value = classId
-        await loadCurrentClassAndSemesterInfo(classId)
-        ElMessage.success("已切换当前班级")
-    } catch (error) {
-        console.error("切换班级失败", error)
-        ElMessage.error("切换班级失败")
-    }
+    if (await loadCurrentClassAndSemesterInfo(classId)) ElMessage.success("已切换当前班级")
 }
 
 /** 处理学期切换成功事件。 */
@@ -612,7 +579,7 @@ async function confirmUnlock(): Promise<void> {
 }
 
 /** 返回当前班级名称。 */
-const currentClassName = computed<string>(() => cacheStore.getActiveClassName()?.trim() || "未知班级")
+const currentClassName = computed<string>(() => cacheStore.getActiveClassName()?.trim() || (initializingClasses.value ? "加载班级…" : "创建班级"))
 
 /** 返回当前用户展示名称。 */
 const userDisplayName = computed<string>(() => cacheStore.displayName?.trim() || "未登录用户")
@@ -628,7 +595,7 @@ const userInitial = computed<string>(() => {
 })
 
 /** 返回当前学期名称。 */
-const currentSemesterName = computed<string>(() => cacheStore.getActiveSemesterName()?.trim() || "未知学期")
+const currentSemesterName = computed<string>(() => cacheStore.getActiveSemesterName()?.trim() || "选择学期")
 
 /** 返回当前激活的导航项。 */
 const currentNavItem = computed<NavItem | null>(() => {
@@ -742,7 +709,9 @@ function openTimerPage(): void {
 
 watch(
     [() => cacheStore.profile?.id, () => cacheStore.getActiveClassId()],
-    () => {
+    ([user, id], [previousUser, previousId]) => {
+        if (user === previousUser && id !== previousId && currentClass.value?.id === id) return
+        if (user !== previousUser) initializingClasses.value = true
         void loadCurrentClassAndSemesterInfo()
     },
     { immediate: true }
@@ -1132,7 +1101,7 @@ onMounted(() => {
     justify-content: center;
 }
 
-.mobile-topbar,
+.mobile-platform-trigger,
 .mobile-nav {
     display: none;
 }
@@ -1428,47 +1397,19 @@ onMounted(() => {
         display: none;
     }
 
-    .mobile-topbar {
-        height: 54px;
-        padding: 0 14px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        border-bottom: 1px solid var(--ta-line);
-        background: #ffffff;
-    }
-
-    .mobile-brand,
-    .mobile-actions {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-    }
-
-    .mobile-brand .brand-card__badge {
-        --brand-logo-size: 32px;
-    }
-
-    .mobile-brand strong {
-        font-size: 15px;
-    }
-
-    .mobile-account {
-        width: 34px;
-        height: 34px;
-        display: grid;
-        place-items: center;
-        border-radius: 50%;
-        border: 1px solid #e0e8df;
-        color: #66765e;
-        background: #f0f4ec;
-        font-size: 14px;
-        font-weight: 700;
-        text-decoration: none;
-    }
+    .mobile-platform-trigger { display: inline-flex; }
+    .header-actions .subscribe-link, .header-actions .header-points-link { display: none; }
+    .header-actions { gap: 2px; }
+    .header-actions .header-actions__button { min-width: 44px; min-height: 44px; border: 0; background: transparent; }
+    .context-bar { gap: 2px; flex: 1; }
+    .context-bar :deep(.switch-trigger) { min-width: 0; min-height: 44px; flex-shrink: 1; padding: 0 3px; }
+    .context-bar :deep(.switch-trigger span) { overflow: hidden; text-overflow: ellipsis; }
+    .context-bar :deep(.switch-trigger svg) { flex: none; }
+    .context-bar :deep(.switch-trigger > svg:first-child) { display: none; }
+    .context-status, .context-divider { display: none; }
 
     .main-view__header {
-        min-height: 58px;
+        min-height: 56px;
         padding: 8px 14px;
         gap: 8px;
         overflow-x: auto;
@@ -1574,6 +1515,12 @@ onMounted(() => {
 }
 
 @media (max-width: 440px) {
+    .main-view__header { padding: 5px 8px; gap: 2px; }
+    .context-bar :deep(.switch-trigger) { max-width: 100%; gap: 2px; }
+    .context-bar :deep(.switch-trigger > svg) { width: 12px; height: 12px; }
+    .context-bar :deep(.switch-trigger:first-child) { flex: 1.15; }
+    .context-bar :deep(.switch-trigger:nth-child(2)) { flex: 1; }
+    .platform-role-badge { display: none; }
     .main-view__header {
         align-items: stretch;
     }

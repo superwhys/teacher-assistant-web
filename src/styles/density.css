@@ -1,0 +1,35 @@
+html[data-density=compact] #app .main-view__content {
+  padding-top: 12px;
+}
+html[data-density=compact] #app :is(.students-view, .shop-view, .collection-view, .settings-flow, .points-view, .classroom, .dashboard-view) {
+  gap: 10px;
+}
+html[data-density=compact] #app :is(.student-grid, .shop-prize-shelf__grid, .roster) {
+  gap: 6px;
+}
+html[data-density=compact] #app :is(.student-card, .shop-prize-card, .panel-surface, .task-list, .task-detail, .activity) {
+  padding: 10px;
+  gap: 7px;
+}
+html[data-density=compact] #app :is(.record-item, .ranking-item, .task-item) {
+  padding-block: 7px;
+}
+html[data-density=compact]:not(.ta-projecting) #app .roster button {
+  padding-block: 4px;
+  min-height: 50px;
+}
+
+@media (min-width: 801px) {
+  html[data-density=compact] #app .main-view__header {
+    min-height: 56px;
+    padding: 6px 20px;
+  }
+  html[data-density=compact] #app .main-view__content { padding-inline: 20px; }
+  html[data-density=compact] #app .aside-nav__item { min-height: 38px; }
+  html[data-density=compact] #app .student-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(182px, 100%), 1fr));
+  }
+  html[data-density=compact]:not(.ta-projecting) #app .roster:not(.seats) {
+    grid-template-columns: repeat(auto-fill, minmax(105px, 1fr));
+  }
+}

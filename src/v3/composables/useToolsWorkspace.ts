@@ -1,3 +1,4 @@
+import { prepareBell, ringBell } from "@/utils/timerBell"
 import { useBusinessAccess } from "@/composables/useBusinessAccess";
 import { mallApi } from "@/api/mall";
 import { lotteryManager, type UiLotteryPool } from "@/managers/lottery";
@@ -183,6 +184,7 @@ function finishSharedTimer(): void {
     sharedTimerState.isRunning = false
     sharedTimerState.remainingSeconds = 0
     timerFinishedReminderVisible.value = true
+    ringBell()
     persistSharedTimerState()
 }
 
@@ -205,7 +207,6 @@ function startSharedTimerTick(): void {
             return
         }
 
-        persistSharedTimerState()
     }, 250)
 }
 
@@ -246,6 +247,7 @@ function toggleSharedTimer(): void {
     }
 
     dismissTimerFinishedReminder()
+    prepareBell()
     sharedTimerState.endAtMs = Date.now() + (sharedTimerState.remainingSeconds * 1000)
     sharedTimerState.hasStarted = true
     sharedTimerState.isRunning = true
@@ -324,6 +326,7 @@ function syncSharedStageTimer(): void {
     Object.assign(sharedStageTimerState, next)
     if (!next.isRunning) {
         stopStageTimerTick()
+        ringBell()
         ElMessage.success("全部阶段已完成")
     }
     if (!next.isRunning || next.stageIndex !== previousStageIndex) persistStageTimer()
@@ -408,7 +411,10 @@ export function useStageTimer() {
 
     function toggleStages(): void {
         if (!access.allowWrite()) return
-        if (!state.isRunning) selectTimerMode("stages")
+        if (!state.isRunning) {
+            prepareBell()
+            selectTimerMode("stages")
+        }
         Object.assign(state, toggleStageTimerState(state, Date.now()))
         if (state.isRunning) startStageTimerTick()
         else stopStageTimerTick()

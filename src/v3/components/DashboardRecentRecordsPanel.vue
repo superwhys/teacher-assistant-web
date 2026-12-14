@@ -33,6 +33,7 @@
                     <strong>{{ item.title }}</strong>
                     <p>{{ item.meta }}</p>
                 </div>
+                <button v-if="canWrite && !recordsLoading && !recordsError" type="button" class="text-button" :aria-label="'撤回 ' + item.title + ' ' + item.meta" @click="emit('undo', item.record)">撤回</button>
                 <span class="preview-value" :class="item.valueToneClass">
                     {{ item.value }}
                 </span>
@@ -53,10 +54,12 @@ interface DashboardRecentRecordsPanelProps {
     activeClassId: number | null
     currentSemesterId: number | null
     refreshVersion?: number
+    canWrite?: boolean
 }
 
 /** 定义积分记录展示结构。 */
 interface RecordPreviewItem {
+    record: PointsApplyRecord
     id: number
     title: string
     meta: string
@@ -65,6 +68,7 @@ interface RecordPreviewItem {
 }
 
 const props = defineProps<DashboardRecentRecordsPanelProps>()
+const emit = defineEmits<{undo:[item:PointsApplyRecord]}>()
 
 const router = useRouter()
 const cacheStore = useCacheStore()
@@ -79,6 +83,7 @@ const recordPreview = computed<RecordPreviewItem[]>(() => {
         const deltaPoints = inferRecordDelta(item)
 
         return {
+            record: item,
             id: toNumber(item.id, 0),
             title: item.student_name?.trim() || `学生 ${toNumber(item.student_id, 0) || "-"}`,
             meta: item.rule_desc?.trim() || "积分规则记录",
@@ -90,7 +95,7 @@ const recordPreview = computed<RecordPreviewItem[]>(() => {
 
 /** 跳转到积分历史页面。 */
 function goToHistoryPage(): void {
-    void router.push({ path: "/points", query: { tab: "records" } })
+    void router.push({ path: "/points", query: { tab: "records", source: 2 } })
 }
 
 /** 格式化积分变动展示文本。 */
@@ -155,6 +160,8 @@ function isRuleApplyRecord(record: PointsApplyRecord): boolean {
 function buildRecordPreviewQuery(): ListApplyRecordsQuery {
     return {
         class_id: props.activeClassId ?? undefined,
+        semester_id: props.currentSemesterId ?? undefined,
+        source: 2,
         limit: 7,
         offset: 0
     }
@@ -307,7 +314,7 @@ onBeforeUnmount(() => { recordsRequestId += 1 })
     min-height: 69px;
     padding: 12px 0;
     display: grid;
-    grid-template-columns: 32px minmax(0, 1fr) auto;
+    grid-template-columns: 32px minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 12px;
     border-top: 1px solid var(--ta-line);

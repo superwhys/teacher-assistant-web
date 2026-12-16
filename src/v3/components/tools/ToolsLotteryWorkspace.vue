@@ -56,15 +56,25 @@
                 :current-class-name="currentClassName"
                 @toggle-rolling="toggleRolling" @draw-once="drawOnce" />
 
-            <div class="tools-lottery-workspace__side">
-                <ToolsLotteryPoolPanel :prizes="prizes" :probabilities="drawProbabilities"
+            <aside class="tools-lottery-workspace__side">
+                <div class="lottery-side-switch" role="group" aria-label="抽奖列表">
+                    <button type="button" :aria-pressed="!showHistory" @click="showHistory = false">
+                        奖品 <span>{{ prizes.length }}</span>
+                    </button>
+                    <button type="button" :aria-pressed="showHistory" @click="showHistory = true">
+                        历史
+                        <span v-if="recordsLoadError" class="has-error">异常</span>
+                        <span v-else>{{ records.length }}</span>
+                    </button>
+                </div>
+                <ToolsLotteryPoolPanel v-show="!showHistory" :prizes="prizes" :probabilities="drawProbabilities"
                     @edit-prize="openEditDialog" @toggle-prize="toggleEnabled" />
-                <ToolsLotteryHistoryPanel :records="records" :loading="recordsLoading" :load-error="recordsLoadError"
+                <ToolsLotteryHistoryPanel v-show="showHistory" :records="records" :loading="recordsLoading" :load-error="recordsLoadError"
                     :pending-persistence-failed="historyStore.pendingPersistenceFailed"
                     :has-class="Boolean(currentClassId)"
                     :busy="isRolling || isSavingRecord || studentSaving" @clear-records="openClearRecordsDialog"
                     @retry="refreshRecords" @bind-student="openStudentDialog" />
-            </div>
+            </aside>
         </div>
 
         <ToolsLotteryPrizeDialog
@@ -150,7 +160,7 @@ import ToolsLotteryPrizeDialog from "@/v3/components/tools/ToolsLotteryPrizeDial
 import ToolsLotteryStudentDialog from "@/v3/components/tools/ToolsLotteryStudentDialog.vue";
 import { ElMessage } from "element-plus";
 import { confirmDialog } from "@/utils/confirmDialog";
-import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { computed, onMounted, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 
 const { canWrite, canImportExport, allowWrite, allowImportExport } = useBusinessAccess()
 
@@ -183,6 +193,7 @@ const historyStore = useLotteryHistoryStore()
 const cacheStore = useCacheStore()
 
 const isLoading = ref(false)
+const showHistory = shallowRef(false)
 const prizes = ref<UiLotteryPrize[]>([])
 const records = ref<DrawRecord[]>([])
 const pools = ref<UiLotteryPool[]>([])
@@ -1169,9 +1180,65 @@ onBeforeUnmount(() => {
 .tools-lottery-workspace__side {
     min-width: 0;
     min-height: 0;
+    padding: 16px;
     display: grid;
-    grid-template-rows: minmax(0, 1fr) minmax(180px, 0.6fr);
-    gap: 14px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 10px 6px;
+    border: 1px solid var(--ta-line);
+    border-radius: var(--ta-radius-large);
+    background: var(--ta-surface);
+    box-shadow: var(--ta-shadow-1);
+}
+
+.lottery-side-switch {
+    justify-self: start;
+    display: flex;
+    flex-wrap: wrap;
+    padding: 3px;
+    gap: 2px;
+    border-radius: 10px;
+    background: var(--ta-surface-muted);
+}
+
+.lottery-side-switch button {
+    min-height: 34px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    border-radius: var(--ta-radius-small);
+    color: var(--ta-text-secondary);
+    background: transparent;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.lottery-side-switch button[aria-pressed="true"] {
+    color: var(--ta-blue);
+    background: var(--ta-surface);
+    box-shadow: 0 1px 4px #23392a14;
+}
+
+.lottery-side-switch span {
+    min-width: 22px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: var(--ta-line);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.lottery-side-switch [aria-pressed="true"] span {
+    background: var(--ta-blue-soft);
+}
+
+.lottery-side-switch button .has-error {
+    color: var(--ta-red);
+    background: var(--ta-red-soft);
 }
 
 @media (min-width: 1081px) {
@@ -1191,8 +1258,7 @@ onBeforeUnmount(() => {
     }
 
     .tools-lottery-workspace__side {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        grid-template-rows: none;
+        height: clamp(360px, 60dvh, 580px);
     }
 }
 
@@ -1224,7 +1290,13 @@ onBeforeUnmount(() => {
     }
 
     .tools-lottery-workspace__side {
-        grid-template-columns: 1fr;
+        padding: 12px;
+    }
+
+    .lottery-side-switch button {
+        min-height: 44px;
+        padding-inline: 6px;
+        gap: 4px;
     }
 }
 </style>

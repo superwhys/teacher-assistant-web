@@ -1,15 +1,9 @@
 <template>
-    <aside class="tools-lottery-pool-panel">
-        <div class="prize-section__head">
-            <h3>奖品</h3>
-            <div class="prize-section__actions">
-                <button type="button" class="prize-section__toggle" :aria-pressed="showProbability"
-                    @click="toggleProbability">
-                    {{ showProbability ? "隐藏概率" : "显示概率" }}
-                </button>
-                <span class="prize-section__count">{{ prizes.length }}</span>
-            </div>
-        </div>
+    <div class="tools-lottery-pool-panel">
+        <button type="button" class="prize-section__toggle" :aria-pressed="showProbability"
+            @click="toggleProbability">
+            {{ showProbability ? "隐藏概率" : "显示概率" }}
+        </button>
 
         <div class="prize-section__body">
             <div v-if="prizes.length > 0" class="prize-list">
@@ -24,7 +18,7 @@
                 <p>可以手动新增，也可以从积分商城导入。</p>
             </div>
         </div>
-    </aside>
+    </div>
 </template>
 
 <script setup lang="ts">
@@ -34,7 +28,7 @@ import ToolsLotteryPrizeItem from "@/v3/components/tools/ToolsLotteryPrizeItem.v
 
 defineOptions({ name: "ToolsLotteryPoolPanel" })
 
-/** 定义抽奖器左侧奖池面板属性。 */
+/** 定义抽奖器奖品列表属性。 */
 interface ToolsLotteryPoolPanelProps {
     prizes: UiLotteryPrize[]
     probabilities: Record<string, number>
@@ -72,38 +66,11 @@ function toggleProbability(): void {
 
 <style scoped>
 .tools-lottery-pool-panel {
-    min-width: 0;
-    min-height: 0;
-    padding: 16px;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    border: 1px solid var(--ta-line);
-    border-radius: var(--ta-radius-large);
-    background: var(--ta-surface);
-    box-shadow: var(--ta-shadow-1);
-}
-
-.prize-section__head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-}
-
-.prize-section__head h3 {
-    margin: 0;
-    font-size: 15px;
-    font-weight: 600;
-}
-
-.prize-section__actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+    display: contents;
 }
 
 .prize-section__toggle {
+    align-self: center;
     min-height: 28px;
     padding: 4px 8px;
     border: 1px solid var(--ta-line);
@@ -115,27 +82,8 @@ function toggleProbability(): void {
     cursor: pointer;
 }
 
-.prize-section__count {
-    min-width: 26px;
-    height: 26px;
-    padding: 0 8px;
-    display: inline-grid;
-    place-items: center;
-    border-radius: 999px;
-    color: var(--ta-blue);
-    background: var(--ta-blue-soft);
-    font-size: 12px;
-    font-weight: 600;
-}
-
-.prize-section__body,
-.prize-list {
-    min-height: 0;
-    flex: 1;
-}
-
 .prize-section__body {
-    margin-top: 10px;
+    grid-column: 1 / -1;
     overflow: auto;
 }
 

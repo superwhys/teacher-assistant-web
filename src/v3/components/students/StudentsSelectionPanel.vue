@@ -80,7 +80,7 @@
                     <div v-else class="recent-records__list">
                         <div v-for="record in recentRecords" :key="record.id ?? `${record.created_at}-${record.rule_id}`" class="recent-record-item">
                             <div class="recent-record-item__head">
-                                <strong>{{ record.rule_desc || "未知积分项" }}</strong>
+                                <strong :title="record.rule_desc">{{ record.rule_desc || "未知积分项" }}</strong>
                                 <span :class="['recent-record-item__delta', inferDelta(record) >= 0 ? 'is-plus' : 'is-minus']">
                                     {{ inferDelta(record) >= 0 ? "+" : "-" }}{{ Math.abs(inferDelta(record)) }}
                                 </span>
@@ -403,6 +403,8 @@ watch(() => [props.classId, props.selectedStudent?.id, props.pointsApplying] as 
 .detail-list,
 .detail-item,
 .points-actions-card,
+.recent-records,
+.recent-record-item,
 .selected-name-list,
 .selected-name-item {
     min-width: 0;

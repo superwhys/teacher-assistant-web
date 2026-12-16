@@ -1,53 +1,44 @@
 <template>
-    <section class="tools-lottery-history-panel">
-        <div class="tools-lottery-history-panel__head">
-            <h3>历史</h3>
-            <div class="history-head__meta">
-                <span class="history-count">{{ records.length }}</span>
-                <button
-                    v-if="records.length > 0"
-                    type="button"
-                    class="history-clear-button"
-                    :disabled="loading || busy"
-                    @click="emit('clearRecords')"
-                >
-                    清空
-                </button>
+    <div class="tools-lottery-history-panel">
+        <button v-if="records.length > 0" type="button" class="history-clear-button"
+            :disabled="loading || busy" @click="emit('clearRecords')">
+            清空历史
+        </button>
+
+        <div class="history-body">
+            <div v-if="loadError || pendingCount > 0" class="history-status">
+                <span>{{ pendingCount > 0 ? `${pendingCount} 条记录待同步` : "记录加载失败" }}</span>
+                <el-button link type="primary" :loading="loading" :disabled="busy" @click="emit('retry')">重试</el-button>
+            </div>
+            <div v-else-if="loading" class="history-status">正在加载记录…</div>
+            <p v-if="pendingPersistenceFailed && pendingCount > 0" class="history-storage-warning">
+                待同步记录仅保留在当前页面，请重试同步后再关闭页面。
+            </p>
+
+            <div v-if="records.length > 0" class="history-list">
+                <article v-for="record in records" :key="record.id" class="history-item">
+                    <div class="history-item__content">
+                        <strong>{{ record.prizeName }}</strong>
+                        <span>{{ formatRecordTime(record.drawnAt) }}</span>
+                        <span v-if="record.studentId" class="history-item__student">中奖学生：{{ record.studentName || "已绑定学生" }}</span>
+                    </div>
+                    <button
+                        type="button"
+                        class="history-student-button"
+                        :disabled="!canWrite || (!record.serverId || busy || loading)"
+                        @click="emit('bindStudent', record)"
+                    >
+                        {{ record.syncPending ? "待同步" : record.studentId ? "更改学生" : "绑定学生" }}
+                    </button>
+                </article>
+            </div>
+
+            <div v-else-if="!loading && !loadError" class="empty-state empty-state--history">
+                <strong>{{ hasClass ? "暂无记录" : "请先选择班级" }}</strong>
+                <p>{{ hasClass ? "当前班级的抽奖结果会显示在这里。" : "选择班级后可查看该班的抽奖记录。" }}</p>
             </div>
         </div>
-
-        <div v-if="loadError || pendingCount > 0" class="history-status">
-            <span>{{ pendingCount > 0 ? `${pendingCount} 条记录待同步` : "记录加载失败" }}</span>
-            <el-button link type="primary" :loading="loading" :disabled="busy" @click="emit('retry')">重试</el-button>
-        </div>
-        <div v-else-if="loading" class="history-status">正在加载记录…</div>
-        <p v-if="pendingPersistenceFailed && pendingCount > 0" class="history-storage-warning">
-            待同步记录仅保留在当前页面，请重试同步后再关闭页面。
-        </p>
-
-        <div v-if="records.length > 0" class="history-list">
-            <article v-for="record in records" :key="record.id" class="history-item">
-                <div class="history-item__content">
-                    <strong>{{ record.prizeName }}</strong>
-                    <span>{{ formatRecordTime(record.drawnAt) }}</span>
-                    <span v-if="record.studentId" class="history-item__student">中奖学生：{{ record.studentName || "已绑定学生" }}</span>
-                </div>
-                <button
-                    type="button"
-                    class="history-student-button"
-                    :disabled="!canWrite || (!record.serverId || busy || loading)"
-                    @click="emit('bindStudent', record)"
-                >
-                    {{ record.syncPending ? "待同步" : record.studentId ? "更改学生" : "绑定学生" }}
-                </button>
-            </article>
-        </div>
-
-        <div v-else-if="!loading && !loadError" class="empty-state empty-state--history">
-            <strong>{{ hasClass ? "暂无记录" : "请先选择班级" }}</strong>
-            <p>{{ hasClass ? "当前班级的抽奖结果会显示在这里。" : "选择班级后可查看该班的抽奖记录。" }}</p>
-        </div>
-    </section>
+    </div>
 </template>
 
 <script setup lang="ts">
@@ -94,54 +85,20 @@ function formatRecordTime(timestamp: number): string {
 
 <style scoped>
 .tools-lottery-history-panel {
-    min-width: 0;
+    display: contents;
+}
+
+.history-body {
+    grid-column: 1 / -1;
     min-height: 0;
-    padding: 16px;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
-    border: 1px solid var(--ta-line);
-    border-radius: var(--ta-radius-large);
-    background: var(--ta-surface);
-    box-shadow: var(--ta-shadow-1);
-}
-
-.tools-lottery-history-panel__head,
-.history-head__meta {
-    display: flex;
-    align-items: center;
-}
-
-.tools-lottery-history-panel__head {
-    justify-content: space-between;
-    gap: 10px;
-}
-
-.tools-lottery-history-panel__head h3 {
-    margin: 0;
-    font-size: 15px;
-    font-weight: 600;
-}
-
-.history-head__meta {
-    gap: 6px;
-}
-
-.history-count {
-    min-width: 26px;
-    height: 26px;
-    padding: 0 8px;
-    display: inline-grid;
-    place-items: center;
-    border-radius: 999px;
-    color: var(--ta-blue);
-    background: var(--ta-blue-soft);
-    font-size: 12px;
-    font-weight: 600;
 }
 
 .history-clear-button {
+    align-self: center;
     min-height: 28px;
+    white-space: nowrap;
     padding: 0 9px;
     border: 0;
     border-radius: var(--ta-radius-small);
@@ -154,7 +111,6 @@ function formatRecordTime(timestamp: number): string {
 .history-list {
     min-height: 0;
     flex: 1;
-    margin-top: 8px;
     display: grid;
     grid-auto-rows: max-content;
     align-content: start;
